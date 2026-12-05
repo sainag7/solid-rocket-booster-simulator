@@ -5,6 +5,9 @@ flight lab, A–O real motor presets, illustrative grain profiles, 3D launch
 playback, flight warnings, and previous-run comparison are implemented. Import
 UI, exports, and stability remain future work in [starter.md](starter.md).
 
+**Live site: <https://sainag7.github.io/solid-rocket-booster-simulator/>** — the
+lab runs entirely in your browser.
+
 ## Run
 
 Use Node 22.12+, 24.x, or 26+ in the version ranges in `package.json`. Dependencies
@@ -25,6 +28,12 @@ declarations, and source maps into `dist/`. Vite emits the website separately in
 `dist/client/`. `npm run preview` serves the built website. The demo reads the
 bundled C6 fixture and prints its configuration and results. Simulation and
 preference state stay in memory; the client fetches no motor data or external fonts.
+
+GitHub Pages publishes the site through [.github/workflows/pages.yml](.github/workflows/pages.yml).
+Pull requests into `main` run the type check, tests, and a production build; pushes
+to `main` run the same checks and then deploy `dist/client`. The build uses relative
+asset URLs (`base: './'` in `vite.config.ts`), so it works at a repository subpath
+as well as a site root. The repository's Pages source must be set to GitHub Actions.
 
 ## Interactive flight lab
 
