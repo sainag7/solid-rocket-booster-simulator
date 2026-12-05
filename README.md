@@ -1,9 +1,9 @@
 # Solid Rocket Booster Explorer
 
 The browser-independent TypeScript physics library, RASP importer, interactive
-flight lab, A–O real motor presets, illustrative grain profiles, and 3D launch
-playback are implemented. Import UI, exports, and stability remain future work
-in [starter.md](starter.md).
+flight lab, A–O real motor presets, illustrative grain profiles, 3D launch
+playback, flight warnings, and previous-run comparison are implemented. Import
+UI, exports, and stability remain future work in [starter.md](starter.md).
 
 ## Run
 
@@ -87,6 +87,37 @@ Where `document.modelContext` is supported, `read_flight_configuration`,
 selection actions as the visible controls. Tool
 definitions and valid/invalid state transitions have unit coverage; registration
 and invocation in an actual supported WebMCP browser context remain unverified.
+
+## Flight warnings and previous-run comparison
+
+Friendly notes appear under **Worth a look** above the results. They never block
+a configuration; they explain it. The limits come from the build spec:
+
+- Average thrust-to-weight below 5:1.
+- Rail exit velocity below 15 m/s.
+- Peak net acceleration above 30 g.
+- Peak Mach above 0.8, with a separate message from Mach 1 because the model has
+  no wave drag and likely overestimates speed and apogee there.
+
+A flight that never leaves the pad gets only the existing no-liftoff notice. The
+certification level implied by the class is shown beside the class selector.
+Static margin is not warned about because stability is not implemented yet.
+
+The previous run is drawn as a faded line on the thrust, altitude, velocity, and
+acceleration plots, and each headline metric shows its signed change in text (so
+direction never depends on color). Hovering a plot adds the previous run's value
+at that moment. The plot scales follow the current run; a larger previous run is
+clipped at the plot edge rather than squashing the run you are working on.
+
+The ghost is the run before your latest change. Results that arrive within 500 ms
+of each other count as one drag or key-repeat gesture and keep the baseline from
+before it, so dragging a slider compares against where you started instead of
+trailing one step behind. **Pin this run** holds a baseline across several changes,
+**Unpin run** resumes following, **Clear ghost** removes it, and **Show previous
+run** hides the comparison. Retrying an identical configuration is not a change.
+Ghost state is in memory only, like the rest of the lab. The unit tests cover the
+thresholds at and just past each limit, the gesture/pin/clear transitions, and
+interpolation of the previous series.
 
 ## 3D launch playback
 
@@ -308,7 +339,7 @@ excluding total motor mass, and nonnegative Cd (including zero for reference
 tests). Extremely stiff drag can defeat a fixed-step explicit integrator; a
 detected nonphysical reversal is reported as a numerical limit rather than as an
 apogee. Unreached events and their associated metrics use `null`, not zero or NaN.
-The UI's friendly performance warnings are deferred to checkpoint 4.
+The UI's friendly performance warnings are described above under flight warnings.
 
 ## C6 reference and verification
 
@@ -350,5 +381,5 @@ It tolerates one explicit `(0, 0)` origin and more than 32 samples, preserves
 comments and the raw header, and accepts multiple records. It does not fabricate
 a missing terminal zero or silently sort, clamp, or repair invalid thrust data.
 
-The flight lab now includes sourced presets and 3D playback. File import UI,
-performance warnings, ghost comparison, exports, and stability remain deferred.
+The flight lab now includes sourced presets, 3D playback, flight warnings, and
+previous-run comparison. File import UI, exports, and stability remain deferred.

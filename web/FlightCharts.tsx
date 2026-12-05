@@ -6,8 +6,12 @@ import {
 } from 'recharts';
 import { axisLabel } from './chart-data.js';
 import type { FlightView } from './flight-view.js';
+import { valueAt } from './ghost.js';
+import type { GhostChannel } from './ghost.js';
 
 type PlotKind = 'thrust' | 'altitude' | 'motion';
+// Faded, thin, and absent from tooltips and legends; the live series always draws on top.
+const ghostLine = { type: 'linear', strokeWidth: 2, strokeOpacity: 0.38, dot: false, activeDot: false, isAnimationActive: false, tooltipType: 'none', legendType: 'none' } as const;
 const value = (number: number, decimals = 2) => (number !== 0 && Math.abs(number) < 10 ** -decimals) || Math.abs(number) >= 1e6 ? number.toExponential(2) : number.toFixed(decimals);
 const metadata = {
   thrust: { title: 'Thrust & impulse delivery', unit: 'Force (N)', key: 'thrustN', color: 'var(--thrust)', description: 'Shaded area is total impulse. The dashed line tracks impulse delivered since ignition.' },
@@ -15,9 +19,9 @@ const metadata = {
   motion: { title: 'Velocity & acceleration', unit: 'Velocity (m/s)', key: 'velocityMS', color: 'var(--velocity)', description: 'Velocity stays positive while the rocket climbs. Negative acceleration means it is slowing down.' },
 } as const;
 
-function ChartTooltip({ active, label, payload, kind, totalImpulseNs }: {
+function ChartTooltip({ active, label, payload, kind, totalImpulseNs, ghost }: {
   active?: boolean | undefined; label?: unknown;
-  payload?: readonly { value?: unknown; dataKey?: unknown }[] | undefined; kind: PlotKind; totalImpulseNs: number;
+  payload?: readonly { value?: unknown; dataKey?: unknown }[] | undefined; kind: PlotKind; totalImpulseNs: number; ghost: FlightView | null;
 }) {
   if (!active || label === undefined || !payload?.length) return null;
   const read = (key: string) => {
@@ -26,15 +30,19 @@ function ChartTooltip({ active, label, payload, kind, totalImpulseNs }: {
   };
   const delivered = payload.find(item => item.dataKey === 'cumulativeImpulseNs')?.value;
   const percent = typeof delivered === 'number' ? value(Math.min(100, 100 * delivered / totalImpulseNs), 1) : '—';
+  const previous = (channel: GhostChannel, name: string, unit: string) => {
+    const result = ghost ? valueAt(ghost.data, channel, Number(label)) : null;
+    return result === null ? null : <p className="previous-run">{name} <strong>{value(result)} {unit}</strong></p>;
+  };
   return <div className="plot-tooltip">
     <span className="tooltip-time">{value(Number(label), 3)} s after ignition</span>
-    {kind === 'thrust' && <><p>Thrust <strong>{read('thrustN')} N</strong></p><p>Delivered impulse <strong>{read('cumulativeImpulseNs')} N·s</strong></p><p>Of total impulse <strong>{percent}%</strong></p></>}
-    {kind === 'altitude' && <p>Altitude <strong>{read('altitudeM')} m</strong></p>}
-    {kind === 'motion' && <><p>Velocity <strong>{read('velocityMS')} m/s</strong></p><p>Acceleration <strong>{read('accelerationG')} g</strong></p></>}
+    {kind === 'thrust' && <><p>Thrust <strong>{read('thrustN')} N</strong></p><p>Delivered impulse <strong>{read('cumulativeImpulseNs')} N·s</strong></p><p>Of total impulse <strong>{percent}%</strong></p>{previous('thrustN', 'Previous thrust', 'N')}</>}
+    {kind === 'altitude' && <><p>Altitude <strong>{read('altitudeM')} m</strong></p>{previous('altitudeM', 'Previous altitude', 'm')}</>}
+    {kind === 'motion' && <><p>Velocity <strong>{read('velocityMS')} m/s</strong></p><p>Acceleration <strong>{read('accelerationG')} g</strong></p>{previous('velocityMS', 'Previous velocity', 'm/s')}{previous('accelerationG', 'Previous acceleration', 'g')}</>}
   </div>;
 }
 
-const Plot = memo(function Plot({ kind, reference }: { kind: PlotKind; reference: FlightView }) {
+const Plot = memo(function Plot({ kind, reference, ghost }: { kind: PlotKind; reference: FlightView; ghost: FlightView | null }) {
   const meta = metadata[kind];
   const { data, axes, flight, motor, metrics } = reference;
   const mainAxis = kind === 'motion' ? axes.velocity : axes[kind];
@@ -48,6 +56,7 @@ const Plot = memo(function Plot({ kind, reference }: { kind: PlotKind; reference
     : kind === 'altitude'
       ? `${burnout ? `Burnout at ${value(burnout.timeS)} seconds.` : 'Burnout not reached.'} ${apogee ? `Apogee ${value(apogee.altitudeM)} metres at ${value(apogee.timeS)} seconds.` : 'Apogee not reached.'}`
       : metrics ? `Maximum velocity ${value(metrics.maxVelocityMS)} metres per second and maximum net acceleration ${value(metrics.maxAccelerationG)} g.` : 'Motion unavailable.';
+  const ghostSummary = ghost ? ' A faded line shows the previous run for comparison; parts outside this run’s scale are clipped.' : '';
   return <section className="plot-section" aria-labelledby={headingId}>
     <div className="plot-heading">
       <div className="flex items-center gap-3"><span className={`series-mark ${kind}`} aria-hidden="true" /><h2 id={headingId}>{meta.title}</h2></div>
@@ -60,17 +69,24 @@ const Plot = memo(function Plot({ kind, reference }: { kind: PlotKind; reference
     <div className="chart-container">
       <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 800, height: 180 }}>
         <ComposedChart data={data} syncId="reference-flight" syncMethod="value" margin={{ top: 26, right: 8, bottom: 2, left: 8 }}
-          accessibilityLayer title={`${meta.title} versus time`} desc={`${meta.description} ${accessibleSummary}`}>
+          accessibilityLayer title={`${meta.title} versus time`} desc={`${meta.description} ${accessibleSummary}${ghostSummary}`}>
           <CartesianGrid stroke="var(--grid)" strokeDasharray="2 5" vertical={false} />
           {kind === 'altitude' && <ReferenceArea x1={0} x2={Math.min(motor.curve.burnTimeS, reference.lastTimeS)} yAxisId="primary" fill="var(--accent)" fillOpacity={0.035} strokeOpacity={0} />}
           <XAxis type="number" dataKey="timeS" domain={axes.time.domain} ticks={axes.time.ticks} allowDataOverflow
             height={28} tickFormatter={axisLabel} tick={{ fill: 'var(--muted)', fontSize: 12 }} tickLine={false} axisLine={{ stroke: 'var(--line)' }} tickMargin={10} />
-          <YAxis yAxisId="primary" type="number" domain={mainAxis.domain} ticks={mainAxis.ticks} width={48}
+          {/* Scales follow the current run; a larger previous run is clipped rather than squashing it. */}
+          <YAxis yAxisId="primary" type="number" domain={mainAxis.domain} ticks={mainAxis.ticks} width={48} allowDataOverflow
             tickFormatter={axisLabel} tick={{ fill: 'var(--muted)', fontSize: 12 }} tickLine={false} axisLine={false} tickMargin={10} />
           {/* Reserve the same right-axis width in all three plots to align time. */}
-          <YAxis yAxisId="secondary" orientation="right" domain={secondaryAxis.domain} ticks={secondaryAxis.ticks}
+          <YAxis yAxisId="secondary" orientation="right" domain={secondaryAxis.domain} ticks={secondaryAxis.ticks} allowDataOverflow
             width={48} tick={kind !== 'altitude' ? { fill: 'var(--muted)', fontSize: 12 } : false}
             tickFormatter={axisLabel} tickLine={false} axisLine={false} tickMargin={10} />
+          {ghost && kind === 'thrust' && <Line {...ghostLine} data={ghost.data} yAxisId="primary" dataKey="thrustN" name="Previous thrust" stroke={meta.color} />}
+          {ghost && kind === 'altitude' && <Line {...ghostLine} data={ghost.data} yAxisId="primary" dataKey="altitudeM" name="Previous altitude" stroke={meta.color} />}
+          {ghost && kind === 'motion' && <>
+            <Line {...ghostLine} data={ghost.data} yAxisId="primary" dataKey="velocityMS" name="Previous velocity" stroke="var(--velocity)" />
+            <Line {...ghostLine} data={ghost.data} yAxisId="secondary" dataKey="accelerationG" name="Previous acceleration" stroke="var(--acceleration)" />
+          </>}
           {burnout && <ReferenceLine x={motor.curve.burnTimeS} yAxisId="primary" stroke="var(--event)" strokeDasharray="4 4"
             label={{ value: kind === 'thrust' ? `Burn duration ${value(motor.curve.burnTimeS)} s` : 'Burnout', position: 'insideTopRight', fill: 'var(--muted)', fontSize: 12, offset: 7 }} />}
           {kind === 'motion' && <ReferenceLine y={0} yAxisId="secondary" stroke="var(--event)" strokeDasharray="2 4" />}
@@ -91,7 +107,7 @@ const Plot = memo(function Plot({ kind, reference }: { kind: PlotKind; reference
           {kind === 'altitude' && apogee && <ReferenceDot x={apogee.timeS} y={apogee.altitudeM} yAxisId="primary" r={4} fill="var(--altitude)" stroke="var(--surface)" strokeWidth={2}
               label={{ value: `Apogee ${value(apogee.timeS)} s`, position: 'top', fill: 'var(--altitude)', fontSize: 12, offset: 10 }} />}
           <Tooltip cursor={{ stroke: 'var(--cursor)', strokeDasharray: '3 3' }} isAnimationActive={false}
-            content={props => <ChartTooltip {...props} kind={kind} totalImpulseNs={motor.curve.totalImpulseNs} />} />
+            content={props => <ChartTooltip {...props} kind={kind} totalImpulseNs={motor.curve.totalImpulseNs} ghost={ghost} />} />
         </ComposedChart>
       </ResponsiveContainer>
       <div className="playback-chart-cursor" aria-hidden="true" />
@@ -101,8 +117,8 @@ const Plot = memo(function Plot({ kind, reference }: { kind: PlotKind; reference
   </section>;
 });
 
-export const FlightCharts = memo(function FlightCharts({ reference, playbackTimeS = 0 }: { reference: FlightView; playbackTimeS?: number }) {
+export const FlightCharts = memo(function FlightCharts({ reference, playbackTimeS = 0, ghost = null }: { reference: FlightView; playbackTimeS?: number; ghost?: FlightView | null }) {
   const [start, end] = reference.axes.time.domain;
   const fraction = Math.max(0, Math.min(1, (playbackTimeS - start) / (end - start)));
-  return <div className="chart-stack" style={{ '--playback-progress': fraction } as CSSProperties}><Plot kind="thrust" reference={reference} /><Plot kind="altitude" reference={reference} /><Plot kind="motion" reference={reference} /></div>;
+  return <div className="chart-stack" style={{ '--playback-progress': fraction } as CSSProperties}><Plot kind="thrust" reference={reference} ghost={ghost} /><Plot kind="altitude" reference={reference} ghost={ghost} /><Plot kind="motion" reference={reference} ghost={ghost} /></div>;
 });
