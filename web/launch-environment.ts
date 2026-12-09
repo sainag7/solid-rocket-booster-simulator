@@ -42,6 +42,8 @@ export interface EnvironmentModule extends SceneModule {
   /** Follows the camera. */
   readonly sky: THREE.Object3D;
   readonly stars: THREE.Object3D;
+  /** Assigned to scene.fog by the runtime; the module updates its density/colour with altitude. */
+  readonly fog: THREE.Fog | THREE.FogExp2 | null;
   /** Ground-anchored content sits at groundY inside world; changing rockets moves it instead of rebuilding trees. */
   setGroundY(groundY: number): void;
   /** Terrain height at (x, z) in world-group coordinates (includes groundY). */
@@ -180,7 +182,7 @@ export function buildEnvironment(options: EnvironmentOptions): EnvironmentModule
   const spaceTop = new THREE.Color('#030714'), spaceHorizon = new THREE.Color('#172b48');
   let lastDarkness = -1;
   return {
-    root, world, sky, stars,
+    root, world, sky, stars, fog: null,
     setGroundY(groundY: number) { surface.position.y = groundY; },
     surfaceY: (x: number, z: number) => terrainY(x, z) + surface.position.y,
     textureRequests: (): readonly TextureRequest[] => [],

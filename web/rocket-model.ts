@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Configuration } from './configuration.js';
-import type { Quality, RocketHandles, SceneModule, TextureRequest, TextureSet } from './scene/contracts.js';
+import type { DecalPainter, Quality, RocketHandles, SceneModule, TextureRequest, TextureSet } from './scene/contracts.js';
 import { disposeTree } from './scene/dispose.js';
 
 export function buildRocket(c: Configuration, cutaway: boolean) {
@@ -56,6 +56,8 @@ export interface RocketOptions {
   readonly quality?: Quality;
   /** Motor designation for decals, e.g. 'C6'. */
   readonly designation?: string;
+  /** Supplied by the browser runtime; absent in Node tests (skip decals then). */
+  readonly decalPainter?: DecalPainter;
 }
 export interface RocketModule extends SceneModule {
   readonly root: THREE.Group;

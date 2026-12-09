@@ -9,6 +9,7 @@ import type { RocketModule } from '../rocket-model.js';
 import { cameraFrame } from '../scene-scale.js';
 import type { CameraMode } from '../scene-scale.js';
 import { TextureCache } from './assets.browser.js';
+import { paintDecal } from './rocket/decals.browser.js';
 import type { DepthMode, Evaluate, FrameContext, PlaybackState, Quality, SceneModule } from './contracts.js';
 import { disposeTree } from './dispose.js';
 import { createLaunchPad } from './launch-pad.js';
@@ -100,6 +101,7 @@ export class SceneRuntime {
     };
     this.environment = buildEnvironment({ groundY: 0, quality: options.quality });
     this.scene.add(this.environment.root);
+    this.scene.fog = this.environment.fog;
     this.loadTextures(this.environment);
 
     const pathGeometry = new THREE.BufferGeometry(); pathGeometry.setAttribute('position', new THREE.BufferAttribute(this.pathPositions, 3));
@@ -134,7 +136,7 @@ export class SceneRuntime {
     this.configuration = configuration; this.cutaway = cutaway;
     this.disposeRocket();
     const preset = motorPresets[configuration.impulseClass];
-    const rocket = createRocket(configuration, { cutaway, quality: this.frame.quality, designation: preset.name.split(' ').at(-1) ?? configuration.impulseClass });
+    const rocket = createRocket(configuration, { cutaway, quality: this.frame.quality, designation: preset.name.split(' ').at(-1) ?? configuration.impulseClass, decalPainter: paintDecal });
     const groundY = -configuration.motorDiameterM * 0.7;
     this.frame.groundY = groundY;
     this.environment.setGroundY(groundY);

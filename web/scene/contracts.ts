@@ -92,6 +92,29 @@ export interface RocketHandles {
   readonly lengthM: number;
 }
 
+/** Text painted onto a canvas texture for rocket decals (browser only; Node tests get no painter). */
+export interface DecalSpec {
+  readonly lines: readonly string[];
+  readonly widthPx: number;
+  readonly heightPx: number;
+  readonly foreground: string;
+  /** null = transparent background. */
+  readonly background: string | null;
+}
+export type DecalPainter = (spec: DecalSpec) => THREE.Texture;
+
+/**
+ * Path-traced photo mode can only render MeshStandard/MeshPhysical materials. A module using a custom
+ * ShaderMaterial (flame, smoke, sky) sets `material.userData.photo` to describe a stand-in; materials
+ * without it are skipped by the photo scene.
+ */
+export interface PhotoStandIn {
+  readonly color: string;
+  /** Emissive strength for glowing stand-ins (flame); 0 for non-emissive. */
+  readonly emissiveIntensity: number;
+  readonly opacity: number;
+}
+
 /** What the propulsion module needs to pick a flame and smoke look. */
 export interface MotorLookInput {
   /** Display name from the bundled record, e.g. 'AeroTech H128W' or 'Estes C6'. */
