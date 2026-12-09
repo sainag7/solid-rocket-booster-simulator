@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { Configuration } from './configuration.js';
+import type { Quality, RocketHandles, SceneModule, TextureRequest, TextureSet } from './scene/contracts.js';
+import { disposeTree } from './scene/dispose.js';
 
 export function buildRocket(c: Configuration, cutaway: boolean) {
   const rocket = new THREE.Group();
@@ -32,7 +34,7 @@ export function buildRocket(c: Configuration, cutaway: boolean) {
   cylinder(c.motorDiameterM / 2, c.motorLengthM, c.motorLengthM / 2, motorMaterial).name = 'motor';
   cylinder(c.motorDiameterM * 0.53, Math.min(c.motorDiameterM * 0.2, c.motorLengthM * 0.08), 0, darkMaterial);
   const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(c.motorDiameterM * 0.18, c.motorDiameterM * 0.35, c.motorDiameterM * 0.5, 32, 1, true), darkMaterial);
-  nozzle.position.y = -c.motorDiameterM * 0.25; rocket.add(nozzle);
+  nozzle.name = 'nozzle'; nozzle.position.y = -c.motorDiameterM * 0.25; rocket.add(nozzle);
   const shape = new THREE.Shape();
   // Root leading edge is forward of the tip: finSweepM is aft sweep from that leading edge.
   shape.moveTo(radius * 0.97, c.finOffsetM);
@@ -49,3 +51,34 @@ export function buildRocket(c: Configuration, cutaway: boolean) {
   return rocket;
 }
 
+export interface RocketOptions {
+  readonly cutaway: boolean;
+  readonly quality?: Quality;
+  /** Motor designation for decals, e.g. 'C6'. */
+  readonly designation?: string;
+}
+export interface RocketModule extends SceneModule {
+  readonly root: THREE.Group;
+  readonly handles: RocketHandles;
+}
+
+/** Scene-module wrapper around buildRocket: same metres and object names, plus handles for the pad and exhaust. */
+export function createRocket(c: Configuration, options: RocketOptions): RocketModule {
+  const root = buildRocket(c, options.cutaway);
+  root.name = 'rocket';
+  const nozzleExit = new THREE.Object3D(); nozzleExit.name = 'nozzle-exit';
+  nozzleExit.position.y = -c.motorDiameterM * 0.5; root.add(nozzleExit);
+  const handles: RocketHandles = {
+    nozzleExit, exitDiameterM: c.motorDiameterM * 0.7,
+    railAngle: Math.atan2(-0.6, -0.7), railOffsetM: Math.hypot(0.7, 0.6) * c.bodyDiameterM,
+    lengthM: c.bodyLengthM + c.noseLengthM + c.motorDiameterM * 0.5,
+  };
+  return {
+    root, handles,
+    textureRequests: (): readonly TextureRequest[] => [],
+    applyTextures(_textures: TextureSet) { /* Placeholder materials until the rocket workstream adds PBR. */ },
+    update() { /* Static model. */ },
+    dispose() { disposeTree(root); },
+    photoObjects: () => [root],
+  };
+}

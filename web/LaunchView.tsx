@@ -8,6 +8,9 @@ import { geometryIssues } from './geometry.js';
 import { altitudeLabel, sceneryAt } from './scene-scale.js';
 import type { CameraMode } from './scene-scale.js';
 import { motorPresets } from './motor-presets.js';
+import { defaultQuality } from './scene/quality.js';
+import { deviceHints } from './scene/device.browser.js';
+import type { Quality } from './scene/contracts.js';
 const RocketScene = lazy(() => import('./RocketScene.js'));
 const number = (n: number, digits = 2) => n.toLocaleString('en-US', { maximumFractionDigits: digits });
 
@@ -23,6 +26,8 @@ export function LaunchView({ configuration, view, pending, dark, playback }: {
   const [cameraMode, setCameraMode] = useState<CameraMode>('landscape');
   const [cutaway, setCutaway] = useState(false);
   const [resetCamera, setResetCamera] = useState(0);
+  // In-memory only (no persistence): phones start on Low, desktops on High.
+  const [quality] = useState<Quality>(() => defaultQuality(deviceHints()));
   const preset = motorPresets[configuration.impulseClass];
   const state = playback.state;
   const duration = view?.motor.curve.burnTimeS ?? 0;
@@ -36,11 +41,11 @@ export function LaunchView({ configuration, view, pending, dark, playback }: {
   return <section className="launch-panel" aria-labelledby="launch-title">
     <div className="launch-heading"><div><span className="eyebrow">FLIGHT SIMULATOR</span><h2 id="launch-title">{pending ? 'Preparing your flight.' : playback.timeS === 0 ? 'Ready for liftoff.' : playback.timeS >= end ? 'Flight complete.' : playback.playing ? 'Flight in progress.' : 'Flight paused.'}</h2></div><div className="launch-motor"><strong>{configuration.source === 'synthesized' ? `Custom class ${configuration.impulseClass}` : preset.name}</strong><span>{configuration.modified ? 'Modified configuration' : 'Sourced motor · example airframe'}</span></div></div>
     <div className={`launch-viewport${dark ? ' night' : ''}${scenery.skyDarkness > 0.5 ? ' space-view' : ''}`}>
-      <SceneBoundary><Suspense fallback={<div className="scene-fallback">Loading 3D rocket…</div>}><RocketScene configuration={configuration} playback={playback} cutaway={cutaway} resetCamera={resetCamera} dark={dark} pending={pending} cameraMode={cameraMode} /></Suspense></SceneBoundary>
+      <SceneBoundary><Suspense fallback={<div className="scene-fallback">Loading 3D rocket…</div>}><RocketScene configuration={configuration} playback={playback} cutaway={cutaway} resetCamera={resetCamera} pending={pending} cameraMode={cameraMode} quality={quality} photoMode={false} /></Suspense></SceneBoundary>
       <div className="scene-status"><span className={`phase-pill${playback.playing ? ' active' : ''}`} role="status">{phase}</span><strong className="scene-height">{altitudeLabel(altitude)}<small>above launch pad</small></strong><span className="scene-clock">T+ {number(playback.timeS, 2)} s · {scenery.label}</span></div>
       <div className="scene-toolbar"><div className="camera-modes" role="group" aria-label="Camera view"><button aria-pressed={cameraMode === 'landscape'} onClick={() => setCameraMode('landscape')}>Landscape</button><button aria-pressed={cameraMode === 'closeup'} onClick={() => setCameraMode('closeup')}>Rocket close-up</button></div><div className="scene-options"><button onClick={() => setCutaway(value => !value)} aria-pressed={cutaway}>Motor cutaway</button><button onClick={() => setResetCamera(value => value + 1)}>Reset camera</button></div></div>
       <div className="altitude-tape" aria-hidden="true"><span>{number(maxAltitude, 0)} m</span><div className="altitude-track">{[0.25, 0.5, 0.75].map(fraction => <span className="altitude-tick" key={fraction} style={{ bottom: `${fraction * 100}%` }}>{altitudeLabel(maxAltitude * fraction)}</span>)}<i style={{ bottom: `${Math.max(0, Math.min(100, (state?.altitudeM ?? 0) / maxAltitude * 100))}%` }} /></div><span>0 m</span></div>
-      <div className="scene-dimensions"><strong>{cameraMode === 'landscape' ? 'Landscape · true distance scale' : 'Following rocket'}</strong><span>{cameraMode === 'landscape' ? 'Orange line leads back to the launch pad' : 'Switch to Landscape to see the ground below'}</span>{cameraMode === 'closeup' && <><strong>{number(configuration.bodyLengthM + configuration.noseLengthM, 2)} m rocket</strong><span>Motor Ø {number(configuration.motorDiameterM * 1000, 1)} × {number(configuration.motorLengthM * 1000, 1)} mm</span></>}<span>Observer 1.8 m · reference tree 8 m</span></div>
+      <div className="scene-dimensions"><strong>{cameraMode === 'landscape' ? 'Landscape · true distance scale' : 'Following rocket'}</strong><span>{cameraMode === 'landscape' ? 'Orange line leads back to the launch pad' : 'Switch to Landscape to see the ground below'}</span>{cameraMode === 'closeup' && <><strong>{number(configuration.bodyLengthM + configuration.noseLengthM, 2)} m rocket</strong><span>Motor Ø {number(configuration.motorDiameterM * 1000, 1)} × {number(configuration.motorLengthM * 1000, 1)} mm</span></>}<span>Reference tree 8 m</span></div>
     </div>
     <div className="launch-console">
       <div className="playback-controls">
