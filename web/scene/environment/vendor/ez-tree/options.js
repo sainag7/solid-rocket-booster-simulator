@@ -1,4 +1,4 @@
-import { Billboard, TreeType } from './enums';
+import { Billboard, TreeType } from './enums.js';
 
 export default class TreeOptions {
   constructor() {
