@@ -8,7 +8,7 @@ import type { Playback } from './use-playback.js';
 
 interface Props {
   configuration: Configuration; playback: Playback; cutaway: boolean; resetCamera: number; pending: boolean; cameraMode: CameraMode;
-  quality: Quality; photoMode: boolean; onStatus?: (status: RuntimeStatus) => void;
+  quality: Quality; photoMode: boolean; onStatus?: (status: RuntimeStatus) => void; onPhotoExit?: () => void;
 }
 
 /** Thin React host: one SceneRuntime (and one WebGL context) per mount; prop changes become runtime calls. */
@@ -25,6 +25,7 @@ export default function RocketScene(props: Props) {
       instance = new SceneRuntime({
         container, quality: latest.current.quality, onError: setError,
         onStatus: status => latest.current.onStatus?.(status),
+        onPhotoExit: () => latest.current.onPhotoExit?.(),
         playback: { read: () => { const p = latest.current; return { timeS: p.playback.clock.current, evaluate: p.playback.evaluate, playing: p.playback.playing, pending: p.pending }; } },
       });
     } catch {
@@ -34,6 +35,7 @@ export default function RocketScene(props: Props) {
     runtime.current = instance;
     instance.setRocket(latest.current.configuration, latest.current.cutaway);
     instance.setCameraMode(latest.current.cameraMode);
+    instance.setPhotoMode(latest.current.photoMode);
     return () => { runtime.current = null; instance.dispose(); };
   }, []);
   useEffect(() => { runtime.current?.setRocket(props.configuration, props.cutaway); }, [props.configuration, props.cutaway]);

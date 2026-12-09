@@ -40,7 +40,8 @@ export class TextureCache {
           texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
           texture.anisotropy = Math.min(8, this.maxAnisotropy);
         }
-        texture.colorSpace = request.colorSpace === 'srgb' ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        // 'linear' HDR files hold linear-sRGB radiance (colour); other 'linear' files are data (normals, ARM).
+        texture.colorSpace = request.colorSpace === 'srgb' ? THREE.SRGBColorSpace : request.kind === 'hdr' ? THREE.LinearSRGBColorSpace : THREE.NoColorSpace;
         texture.name = request.path;
         return texture;
       }, (error: unknown) => {

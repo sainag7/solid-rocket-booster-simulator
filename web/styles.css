@@ -297,6 +297,16 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); ou
 .camera-modes button { background: transparent; border: 0; min-height: 40px; }
 .camera-modes button[aria-pressed="true"] { background: #213b52; color: #fff; }
 .scene-options button { font-size: .8125rem; min-height: 38px; }
+/* Rendering controls: same translucent chips as the camera controls in both page themes. */
+.scene-render { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+.scene-quality { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; min-height: 38px; border: 1px solid #ffffff90; border-radius: 5px; background: #f5f9fddd; color: #213b52; font-size: .8125rem; }
+.scene-quality select { font: inherit; color: inherit; background: transparent; border: 0; border-left: 1px solid #213b5233; min-height: 36px; padding: 0 6px; cursor: pointer; color-scheme: light; }
+.scene-quality select:focus-visible { outline: 2px solid #2457c6; outline-offset: 1px; }
+.scene-toolbar .photo-toggle { font-size: .8125rem; min-height: 38px; }
+.scene-toolbar .photo-toggle[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+.scene-toolbar .photo-toggle[aria-disabled="true"]:hover { background: #f5f9fddd; color: #213b52; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.scene-render-status { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding: 4px 8px; border-radius: 4px; background: #f3f8fce6; color: #213b52; font-size: .75rem; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .altitude-tape { top: 156px; right: 20px; text-shadow: 0 1px 5px #eaf6ff; }
 .altitude-tick { position: absolute; right: 25px; white-space: nowrap; font-size: .75rem; transform: translateY(50%); }
 .scene-dimensions { gap: 4px; max-width: calc(100% - 115px); }
@@ -311,6 +321,9 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); ou
   .camera-modes { flex-direction: column; gap: 2px; }
   .camera-modes button, .scene-options button { min-height: 44px; font-size: .75rem; }
   .scene-options { flex-direction: column; gap: 4px; }
+  .scene-render { flex-direction: column; align-items: flex-end; gap: 4px; }
+  .scene-quality, .scene-toolbar .photo-toggle { min-height: 44px; font-size: .75rem; }
+  .scene-quality select { min-height: 42px; }
   .altitude-tape { top: 235px; bottom: 150px; }
   .altitude-tick { font-size: .75rem; }
   .scene-dimensions { bottom: 12px; max-width: calc(100% - 28px); }
