@@ -10,8 +10,14 @@ export function paintDecal(spec: DecalSpec): THREE.Texture {
     if (spec.background) { context.fillStyle = spec.background; context.fillRect(0, 0, canvas.width, canvas.height); }
     context.fillStyle = spec.foreground; context.textAlign = 'center'; context.textBaseline = 'middle';
     const lineHeight = canvas.height / Math.max(1, spec.lines.length);
-    context.font = `700 ${Math.floor(lineHeight * 0.7)}px "IBM Plex Sans", system-ui, sans-serif`;
-    spec.lines.forEach((line, i) => context.fillText(line, canvas.width / 2, lineHeight * (i + 0.5)));
+    spec.lines.forEach((line, i) => {
+      // Shrink long lines so they fit the decal's width with a small margin.
+      let size = Math.floor(lineHeight * 0.7);
+      context.font = `700 ${size}px "IBM Plex Sans", system-ui, sans-serif`;
+      const width = context.measureText(line).width, limit = canvas.width * 0.92;
+      if (width > limit) { size = Math.max(6, Math.floor(size * limit / width)); context.font = `700 ${size}px "IBM Plex Sans", system-ui, sans-serif`; }
+      context.fillText(line, canvas.width / 2, lineHeight * (i + 0.5));
+    });
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4;
