@@ -125,7 +125,12 @@ void main() {
   vec3 ambient = mix(uGroundAmbient, uSkyAmbient, 0.5 + 0.5 * worldNormal.y);
   vec3 albedo = mix(uSmokeColor, uDustColor, vExtra.x) * (0.88 + 0.24 * vExtra.y);
   vec3 radiance = albedo * (uSunRadiance * (wrap * wrap * selfShadow + forward) + ambient * (0.75 + 0.25 * selfShadow) + uGlowColor * vGlow * (0.5 + 0.5 * density));
-  gl_FragColor = vec4(radiance * alpha, alpha);
+  // Tone map the straight colour, then premultiply. Both chunks only act when drawing straight to the
+  // canvas (Low without reversed-Z); into the linear HDR target they are no-ops and the output pass does it.
+  gl_FragColor = vec4(radiance, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  gl_FragColor.rgb *= gl_FragColor.a;
   ${PREMULTIPLIED_FOG_GLSL}
 }
 `;

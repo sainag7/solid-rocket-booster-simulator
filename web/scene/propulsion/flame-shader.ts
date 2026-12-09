@@ -143,6 +143,10 @@ void main() {
     transmittance *= exp(-k * dn);
   }
   gl_FragColor = vec4(color, 1.0 - transmittance) * uIntensity;
+  // Emission is additive, so it is tone-mapped as is. Both chunks only act when drawing straight to the
+  // canvas (Low without reversed-Z); into the linear HDR target they are no-ops and the output pass does it.
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
   ${PREMULTIPLIED_FOG_GLSL}
 }
 `;
