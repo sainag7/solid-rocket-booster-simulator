@@ -75,8 +75,20 @@ class PhotoSession {
     this.photo?.dispose();
     this.photo = photo;
     this.syncCamera(camera);
+    // The material texture array is a WebGLArrayRenderTarget, which swaps in its own texture without
+    // linking it back (texture.renderTarget stays unset), so dispose() could not reach the target that
+    // owns the GL allocation. Note the owner when the tracer first renders into it.
+    const materialTextures: unknown = (this.tracer as unknown as PathTracerInternals)._pathTracer.material.uniforms['textures']?.value;
+    const renderer = this.renderer;
+    const setRenderTarget = renderer.setRenderTarget;
+    renderer.setRenderTarget = (target, ...rest) => {
+      const texture = target?.textures[0] as { renderTarget: unknown } | undefined;
+      if (target && texture && texture === materialTextures && !texture.renderTarget) texture.renderTarget = target;
+      setRenderTarget.call(renderer, target, ...rest);
+    };
     // Builds the BVH synchronously; the caller shows "Preparing" first.
-    this.tracer.setScene(photo.scene, this.camera);
+    try { this.tracer.setScene(photo.scene, this.camera); }
+    finally { renderer.setRenderTarget = setRenderTarget; }
   }
 
   /** Copies the main camera; returns true (and restarts accumulation) when the view changed. */
