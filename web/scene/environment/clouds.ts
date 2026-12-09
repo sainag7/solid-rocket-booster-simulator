@@ -136,6 +136,8 @@ interface LayerState {
   readonly offset: Float32Array;
   readonly order: Int32Array;
   readonly keys: Float32Array;
+  /** Horizontal and vertical radius of each puff's visible body, metres. */
+  readonly radii: Float32Array;
   readonly puffAttribute: THREE.InstancedBufferAttribute;
   readonly offsetAttribute: THREE.InstancedBufferAttribute;
 }
@@ -144,7 +146,8 @@ export interface Clouds {
   readonly groups: readonly THREE.Group[];
   readonly material: THREE.ShaderMaterial;
   readonly atlas: THREE.DataTexture;
-  update(camera: THREE.Camera, altitudeM: number, sunDirection: THREE.Vector3, cameraPadDistanceM: number): void;
+  /** Sorts and orients the puffs; returns how deep the camera is inside a cloud, 0 (clear) to 1. */
+  update(camera: THREE.Camera, altitudeM: number, sunDirection: THREE.Vector3, cameraPadDistanceM: number): number;
   readonly puffCount: number;
 }
 
@@ -166,7 +169,7 @@ export function buildClouds(puffsPerLayer: number): Clouds {
     const rand = seededRandom(6007 + layerIndex * 131);
     const count = Math.max(0, Math.floor(puffsPerLayer));
     const centres = new Float32Array(count * 3), matrices = new Float32Array(count * 16);
-    const puff = new Float32Array(count * 4), offset = new Float32Array(count * 3);
+    const puff = new Float32Array(count * 4), offset = new Float32Array(count * 3), radii = new Float32Array(count * 2);
     const lower = layerIndex === 0, depth = layer.depthM;
     const clusterCentres: [number, number][] = [];
     let placed = 0;
@@ -196,6 +199,7 @@ export function buildClouds(puffsPerLayer: number): Clouds {
         dummy.position.set(x, h, z); dummy.rotation.set(0, 0, 0); dummy.scale.set(sx, sy, sx); dummy.updateMatrix();
         dummy.matrix.toArray(matrices, placed * 16);
         centres.set([x, h, z], placed * 3);
+        radii[placed * 2] = sx * 0.45; radii[placed * 2 + 1] = sy * 0.45;
         puff.set([Math.floor(rand() * 4), rand() * Math.PI * 2, 0.6 + 0.4 * (h - sy / 2 + sy) / depth, 0], placed * 4);
         offset.set([(x - cx) / extent, (h - depth * 0.5) / depth, (z - cz) / extent], placed * 3);
       }
@@ -212,7 +216,7 @@ export function buildClouds(puffsPerLayer: number): Clouds {
     const group = new THREE.Group(); group.name = `cloud-base-${layer.baseM}m`; group.position.y = layer.baseM; group.add(mesh);
     groups.push(group);
     const order = new Int32Array(count); order.forEach((_, i) => { order[i] = i; });
-    layers.push({ mesh, baseM: layer.baseM, count, centres, matrices, puff, offset, order, keys: new Float32Array(count), puffAttribute, offsetAttribute });
+    layers.push({ mesh, baseM: layer.baseM, count, centres, matrices, puff, offset, order, keys: new Float32Array(count), radii, puffAttribute, offsetAttribute });
   });
   const sunUniform = uniforms.uSunDir!.value as THREE.Vector3;
   const fadeUniform = uniforms.uFade!;
@@ -221,12 +225,16 @@ export function buildClouds(puffsPerLayer: number): Clouds {
     update(camera, altitudeM, sunDirection, cameraPadDistanceM) {
       sunUniform.copy(sunDirection);
       fadeUniform.value = 1 - smoothstep(45000, 140000, cameraPadDistanceM);
+      let inside = 0;
       for (const layer of layers) {
         const cx = camera.position.x, cy = camera.position.y - (layer.baseM - altitudeM), cz = camera.position.z;
-        const { order, keys, centres } = layer;
+        const { order, keys, centres, radii } = layer;
         for (let i = 0; i < layer.count; i++) {
           const dx = centres[i * 3]! - cx, dy = centres[i * 3 + 1]! - cy, dz = centres[i * 3 + 2]! - cz;
           keys[i] = dx * dx + dy * dy + dz * dz;
+          const rx = radii[i * 2]!, ry = radii[i * 2 + 1]!;
+          const q = (dx * dx + dz * dz) / (rx * rx) + (dy * dy) / (ry * ry);
+          if (q < 1) inside = Math.max(inside, 1 - Math.sqrt(q));
         }
         // Far to near; frame-to-frame coherence keeps insertion sort close to linear.
         let changed = false;
@@ -247,6 +255,7 @@ export function buildClouds(puffsPerLayer: number): Clouds {
         }
         layer.mesh.instanceMatrix.needsUpdate = true; layer.puffAttribute.needsUpdate = true; layer.offsetAttribute.needsUpdate = true;
       }
+      return inside * fadeUniform.value;
     },
   };
 }

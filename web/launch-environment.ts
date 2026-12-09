@@ -39,6 +39,9 @@ export interface EnvironmentModule extends SceneModule {
 
 /** Blue Marble colour around the pad, used before the texture arrives (and in Node tests). */
 const FAR_PLACEHOLDER = [47, 66, 37] as const;
+/** Fog inside a cloud: a few tens of metres of visibility, lit cloud white. */
+const CLOUD_FOG_COLOUR = new THREE.Color('#dfe4ea');
+const CLOUD_FOG_DENSITY = 0.028;
 
 function solidTexture(rgb: readonly [number, number, number]) {
   const texture = new THREE.DataTexture(new Uint8Array([rgb[0], rgb[1], rgb[2], 255]), 1, 1, THREE.RGBAFormat);
@@ -149,7 +152,9 @@ export function buildEnvironment(options: EnvironmentOptions): EnvironmentModule
       atmosphere.uniforms.uCentre.value.set(0, groundWorldY - EARTH_RADIUS_M - EARTH_DROP_M, 0);
       atmosphere.uniforms.uSunDir.value.copy(sun);
 
-      clouds.update(camera, altitudeM, sun, padDistance);
+      const inCloud = smoothstep(0, 0.3, clouds.update(camera, altitudeM, sun, padDistance));
+      if (inCloud > 0) { fog.density += (CLOUD_FOG_DENSITY - fog.density) * inCloud; fog.color.lerp(CLOUD_FOG_COLOUR, inCloud); }
+      skyUniforms.uWhiteout.value = inCloud;
       if (grass.mesh) grass.mesh.visible = padDistance < 450;
       trees.setDistant(padDistance > 1600);
       trees.group.visible = padDistance < 16000;

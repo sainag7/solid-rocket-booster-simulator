@@ -27,7 +27,6 @@ test('every tree stands exactly on the terrain triangles', () => {
   environment.root.updateMatrixWorld(true);
   const ground = ['grassland-near', 'grassland-far'].map(name => environment.world.getObjectByName(name)!);
   const matrix = new THREE.Matrix4(), position = new THREE.Vector3(), ray = new THREE.Raycaster();
-  ray.firstHitOnly = true;
   let checked = 0, cast = 0;
   for (const mesh of treeMeshes(environment.root)) {
     for (let i = 0; i < mesh.count; i++) {

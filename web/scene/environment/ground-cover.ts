@@ -219,10 +219,10 @@ export function buildGrass(count: number, sample: Sampler, windTime: { value: nu
       .replace('#include <begin_vertex>', /* glsl */`#include <begin_vertex>
         #ifdef USE_INSTANCING
           vec2 gRoot = instanceMatrix[3].xz;
-          vec3 gWind = ( vec4( 0.8, 0.0, 0.6, 0.0 ) * instanceMatrix ).xyz;
+          vec3 gWind = ( vec4( 0.9285, 0.0, 0.3714, 0.0 ) * instanceMatrix ).xyz;
         #else
           vec2 gRoot = vec2( 0.0 );
-          vec3 gWind = vec3( 0.8, 0.0, 0.6 );
+          vec3 gWind = vec3( 0.9285, 0.0, 0.3714 );
         #endif
         float gGust = sin( uWindTime * 1.3 + dot( gRoot, vec2( 0.31, 0.17 ) ) ) * 0.6 + sin( uWindTime * 3.1 + dot( gRoot, vec2( 1.3, 0.9 ) ) ) * 0.25 + 0.35;
         transformed += normalize( gWind ) * gGust * 0.12 * aBend * aBend;

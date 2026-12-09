@@ -293,10 +293,10 @@ function windShader(material: THREE.MeshStandardMaterial, windTime: { value: num
       .replace('#include <begin_vertex>', /* glsl */`#include <begin_vertex>
         #ifdef USE_INSTANCING
           vec3 tRoot = instanceMatrix[3].xyz;
-          vec3 tWind = ( vec4( 0.8, 0.0, 0.6, 0.0 ) * instanceMatrix ).xyz;
+          vec3 tWind = ( vec4( 0.9285, 0.0, 0.3714, 0.0 ) * instanceMatrix ).xyz;
         #else
           vec3 tRoot = vec3( 0.0 );
-          vec3 tWind = vec3( 0.8, 0.0, 0.6 );
+          vec3 tWind = vec3( 0.9285, 0.0, 0.3714 );
         #endif
         float tHeight = max( position.y, 0.0 );
         float tPhase = dot( tRoot.xz, vec2( 0.021, 0.013 ) );

@@ -21,6 +21,8 @@ export interface SkyUniforms {
   readonly uDip: { value: number };
   readonly uHaze: { value: number };
   readonly uHazeHeight: { value: number };
+  /** 1 inside a cloud: the whole dome takes the fog colour. */
+  readonly uWhiteout: { value: number };
   readonly cloudCoverage: { value: number };
   readonly time: { value: number };
 }
@@ -31,7 +33,7 @@ export function buildSkyDome() {
     THREE.UniformsLib.fog,
     source.uniforms,
     {
-      uSpace: { value: 0 }, uDip: { value: 0 }, uHaze: { value: 1 }, uHazeHeight: { value: 0.07 },
+      uSpace: { value: 0 }, uDip: { value: 0 }, uHaze: { value: 1 }, uHazeHeight: { value: 0.07 }, uWhiteout: { value: 0 },
       uSpaceTop: { value: new THREE.Color('#010205') }, uSpaceHorizon: { value: new THREE.Color('#0a1830') },
     },
   ]);
@@ -43,7 +45,7 @@ export function buildSkyDome() {
   let vertexShader = replaceOnce(source.vertexShader, 'gl_Position.z = gl_Position.w; // set z to camera.far', '');
   vertexShader = replaceOnce(vertexShader, 'uniform vec3 sunPosition;', 'uniform vec3 sunPosition;\n#include <fog_pars_vertex>');
   let fragmentShader = replaceOnce(source.fragmentShader, 'uniform float time;',
-    'uniform float time;\nuniform float uSpace;\nuniform float uDip;\nuniform float uHaze;\nuniform float uHazeHeight;\nuniform vec3 uSpaceTop;\nuniform vec3 uSpaceHorizon;\n#include <fog_pars_fragment>');
+    'uniform float time;\nuniform float uWhiteout;\nuniform float uSpace;\nuniform float uDip;\nuniform float uHaze;\nuniform float uHazeHeight;\nuniform vec3 uSpaceTop;\nuniform vec3 uSpaceHorizon;\n#include <fog_pars_fragment>');
   // Measure elevation from the true (dipped) horizon at altitude.
   fragmentShader = replaceOnce(fragmentShader, 'vec3 direction = normalize( vWorldPosition - cameraPosition );',
     'vec3 viewDirection = normalize( vWorldPosition - cameraPosition );\n\t\t\tvec3 direction = normalize( vec3( viewDirection.x, viewDirection.y + uDip, viewDirection.z ) );');
@@ -57,7 +59,7 @@ export function buildSkyDome() {
 			#ifdef USE_FOG
 				// Match the fog at the horizon (fog is applied after tone mapping, so blend here too).
 				float horizonHaze = 1.0 - smoothstep( - 0.004, uHazeHeight, direction.y );
-				gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, horizonHaze * uHaze );
+				gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, max( horizonHaze * uHaze, uWhiteout ) );
 			#endif`);
   const material = new THREE.ShaderMaterial({
     name: 'environment-sky', uniforms, vertexShader, fragmentShader,
