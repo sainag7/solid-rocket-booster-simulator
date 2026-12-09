@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import RNG from './rng';
-import { Branch } from './branch';
-import { Billboard, TreeType } from './enums';
-import TreeOptions from './options';
-import { loadPreset } from './presets/index';
-import { Trellis } from './trellis';
+import RNG from './rng.js';
+import { Branch } from './branch.js';
+import { Billboard, TreeType } from './enums.js';
+import TreeOptions from './options.js';
+import { loadPreset } from './presets/index.js';
+import { Trellis } from './trellis.js';
 
 export class Tree extends THREE.Group {
   /**
