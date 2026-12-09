@@ -11,12 +11,11 @@ import type { CameraFraming, CameraMode } from '../scene-scale.js';
 import { TextureCache } from './assets.browser.js';
 import { clipPlanes } from './camera.js';
 import type { ClipPlanes } from './camera.js';
-import type { DepthMode, Evaluate, FrameContext, PlaybackState, Quality, RocketHandles, SceneModule, TextureRequest } from './contracts.js';
+import type { DepthMode, Evaluate, FrameContext, PlaybackState, Quality, SceneModule, TextureRequest } from './contracts.js';
 import { disposeTree } from './dispose.js';
 import { createLaunchPad } from './launch-pad.js';
 import type { LaunchPadModule } from './launch-pad.js';
 import { createSceneLighting, extractSun, LightRig } from './lighting.js';
-import type { SceneLighting } from './lighting.js';
 import { PhotoController } from './photo-mode.browser.js';
 import type { PhotoPhase } from './photo-mode.browser.js';
 import { DepthSnapshot, PostPipeline } from './post.browser.js';
@@ -58,12 +57,6 @@ interface Frame extends FrameContext {
   pending: boolean; playing: boolean; seeked: boolean; wallTimeS: number; deltaS: number;
   groundY: number; depthMode: DepthMode; depthTexture: THREE.DepthTexture | null; quality: Quality; reducedMotion: boolean;
 }
-
-/**
- * createLaunchPad gains an optional fourth argument ({ quality }) in the rocket workstream; this keeps the
- * call type-safe against both signatures until the branches merge (then the cast can go).
- */
-type LaunchPadFactory = (configuration: Configuration, handles: RocketHandles, groundY: number, options?: { readonly quality?: Quality }) => LaunchPadModule;
 
 /** World-space bounds of the visible meshes under root (Box3.setFromObject also counts hidden objects). */
 function visibleMeshBounds(root: THREE.Object3D, target: THREE.Box3) {
@@ -236,7 +229,7 @@ export class SceneRuntime {
     const groundY = -configuration.motorDiameterM * 0.7;
     this.frame.groundY = groundY;
     this.environment.setGroundY(groundY);
-    const pad = (createLaunchPad as LaunchPadFactory)(configuration, rocket.handles, groundY, { quality: this.frame.quality });
+    const pad = createLaunchPad(configuration, rocket.handles, groundY, { quality: this.frame.quality });
     const propulsion = createPropulsion({
       configuration, handles: rocket.handles, quality: this.frame.quality,
       look: { motorName: preset.name, impulseClass: configuration.impulseClass, synthesized: configuration.source === 'synthesized' },
@@ -397,8 +390,7 @@ export class SceneRuntime {
 
   /** The smoke shader lights itself: hand it the current sun, sky and ground irradiance (no allocation). */
   private pushLighting() {
-    const propulsion = this.propulsion as (PropulsionModule & { setLighting?(lighting: SceneLighting): void }) | null;
-    propulsion?.setLighting?.(this.lights.writeLighting(this.sceneLighting));
+    this.propulsion?.setLighting(this.lights.writeLighting(this.sceneLighting));
   }
 
   private isLive(module: SceneModule) {
