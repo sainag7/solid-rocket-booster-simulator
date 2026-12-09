@@ -260,6 +260,34 @@ describe('propulsion module with a real C6 flight', () => {
     expect(h.nozzleExit.getObjectByName('exhaust-flame')).toBeUndefined();
     expect(h.nozzleExit.getObjectByName('exhaust-light')).toBeUndefined();
   });
+
+  test('the photo sees the smoke as spheres at the live puffs, never the billboard quads', () => {
+    const h = c6Harness();
+    h.propulsion.update(h.frame(0.6));
+    const smoke = h.propulsion.root.getObjectByName('exhaust-smoke') as THREE.InstancedMesh;
+    const proxy = h.propulsion.photoObjects!()[1] as THREE.InstancedMesh;
+    expect(proxy.name).toBe('exhaust-smoke-photo');
+    expect(proxy.geometry.type).toBe('IcosahedronGeometry');
+    expect(proxy.parent).toBeNull();
+    expect(proxy.count).toBeGreaterThan(0);
+    expect(proxy.count).toBeLessThanOrEqual(smoke.count);
+    // Every proxy puff sits where a live puff is, no wider than it, and trail puffs are stretched upwards.
+    const a = new THREE.Matrix4(), b = new THREE.Matrix4(), pa = new THREE.Vector3(), pb = new THREE.Vector3();
+    const live = Array.from({ length: smoke.count }, (_, i) => { smoke.getMatrixAt(i, b); return { p: pb.setFromMatrixPosition(b).clone(), s: b.getMaxScaleOnAxis() }; });
+    const width = new THREE.Vector3(), height = new THREE.Vector3(), depth = new THREE.Vector3();
+    let stretched = 0;
+    for (let i = 0; i < proxy.count; i++) {
+      proxy.getMatrixAt(i, a); pa.setFromMatrixPosition(a);
+      const match = live.find(puff => puff.p.distanceTo(pa) < 1e-6);
+      expect(match).toBeDefined();
+      a.extractBasis(width, height, depth);
+      expect(width.length()).toBeLessThanOrEqual(match!.s + 1e-9);
+      expect(height.length()).toBeGreaterThanOrEqual(width.length() - 1e-9);
+      if (height.length() > width.length() * 1.01) stretched++;
+    }
+    expect(stretched).toBeGreaterThan(0);
+    h.propulsion.dispose();
+  });
 });
 
 describe('large and synthesized motors', () => {

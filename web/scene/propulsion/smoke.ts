@@ -38,8 +38,20 @@ export interface Smoke {
   readonly schedule: SmokeSchedule | null;
   setLighting(lighting: SmokeLighting): void;
   update(frame: FrameContext, glow: SmokeGlow): void;
+  /**
+   * The puffs as soft spheres for the path-traced photo, which cannot run the billboard shader (the
+   * quads would render as flat cards). Trail puffs keep their stretch along the trail, faded puffs
+   * shrink and the faintest are left out. Never added
+   * to the scene; rebuilt from the current frame on each call.
+   */
+  photoProxy(): THREE.InstancedMesh;
   dispose(): void;
 }
+
+/** Fraction of the billboard half-size the photo sphere covers (the puff texture fades well inside the quad). */
+const PHOTO_PUFF_SCALE = 0.62;
+/** Puffs fainter than this are left out of the photo. */
+const PHOTO_MIN_OPACITY = 0.12;
 
 const DUST = '#b8a98d';
 
@@ -80,6 +92,12 @@ export function createSmoke(options: SmokeOptions): Smoke {
   const extra = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, capacity) * 4), 4).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('aParams', params);
   geometry.setAttribute('aExtra', extra);
+
+  const proxyGeometry = new THREE.IcosahedronGeometry(PHOTO_PUFF_SCALE, 1);
+  const proxy = new THREE.InstancedMesh(proxyGeometry, material, Math.max(1, capacity));
+  proxy.name = 'exhaust-smoke-photo';
+  proxy.matrixAutoUpdate = false;
+  proxy.count = 0;
 
   // Preallocated per-frame scratch.
   const px = new Float32Array(capacity), py = new Float32Array(capacity), pz = new Float32Array(capacity);
@@ -165,9 +183,31 @@ export function createSmoke(options: SmokeOptions): Smoke {
       u.uNear!.value = frame.camera.near;
       u.uFar!.value = frame.camera.far;
     },
+    photoProxy() {
+      mesh.updateWorldMatrix(true, false);
+      proxy.matrix.copy(mesh.matrixWorld);
+      proxy.matrixWorld.copy(mesh.matrixWorld);
+      const source = mesh.instanceMatrix.array as Float32Array, target = proxy.instanceMatrix.array as Float32Array;
+      const p = params.array as Float32Array;
+      let kept = 0;
+      for (let slot = 0; slot < mesh.count; slot++) {
+        const alpha = p[slot * 4]!;
+        if (alpha < PHOTO_MIN_OPACITY) continue;
+        const shrink = 0.55 + 0.45 * Math.min(1, alpha / 0.6);
+        for (let k = 0; k < 16; k++) target[kept * 16 + k] = source[slot * 16 + k]! * (k < 12 ? shrink : 1);
+        // The billboard shader stretches trail puffs along the (near-vertical) trail so neighbours overlap.
+        target[kept * 16 + 5]! *= p[slot * 4 + 2]!;
+        kept++;
+      }
+      proxy.count = kept;
+      proxy.visible = kept > 0;
+      proxy.instanceMatrix.needsUpdate = true;
+      return proxy;
+    },
     dispose() {
       mesh.removeFromParent();
       mesh.dispose(); geometry.dispose(); material.dispose(); texture.dispose();
+      proxy.dispose(); proxyGeometry.dispose();
     },
   };
 }

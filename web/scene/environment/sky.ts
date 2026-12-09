@@ -27,13 +27,21 @@ export interface SkyUniforms {
   readonly time: { value: number };
 }
 
+/**
+ * Scales three's Preetham sky into the scene's light units. At the HDRI's sun elevation (48°) the
+ * unscaled dome delivers about 5.0 units of horizontal irradiance against the HDRI's 1.02, so 0.205
+ * makes the visible sky match the light it casts; it also puts the zenith near 0.14 units, about
+ * 5,000 cd/m², a typical clear-sky value. Without it the horizon (4–10 units) floods the bloom.
+ */
+export const SKY_RADIANCE_SCALE = 0.205;
+
 export function buildSkyDome() {
   const source = Sky.SkyShader as SkyShaderSource;
   const uniforms = THREE.UniformsUtils.merge([
     THREE.UniformsLib.fog,
     source.uniforms,
     {
-      uSpace: { value: 0 }, uDip: { value: 0 }, uHaze: { value: 1 }, uHazeHeight: { value: 0.07 }, uWhiteout: { value: 0 },
+      uRadianceScale: { value: SKY_RADIANCE_SCALE }, uSpace: { value: 0 }, uDip: { value: 0 }, uHaze: { value: 1 }, uHazeHeight: { value: 0.07 }, uWhiteout: { value: 0 },
       uSpaceTop: { value: new THREE.Color('#010205') }, uSpaceHorizon: { value: new THREE.Color('#0a1830') },
     },
   ]);
@@ -45,11 +53,13 @@ export function buildSkyDome() {
   let vertexShader = replaceOnce(source.vertexShader, 'gl_Position.z = gl_Position.w; // set z to camera.far', '');
   vertexShader = replaceOnce(vertexShader, 'uniform vec3 sunPosition;', 'uniform vec3 sunPosition;\n#include <fog_pars_vertex>');
   let fragmentShader = replaceOnce(source.fragmentShader, 'uniform float time;',
-    'uniform float time;\nuniform float uWhiteout;\nuniform float uSpace;\nuniform float uDip;\nuniform float uHaze;\nuniform float uHazeHeight;\nuniform vec3 uSpaceTop;\nuniform vec3 uSpaceHorizon;\n#include <fog_pars_fragment>');
+    'uniform float time;\nuniform float uRadianceScale;\nuniform float uWhiteout;\nuniform float uSpace;\nuniform float uDip;\nuniform float uHaze;\nuniform float uHazeHeight;\nuniform vec3 uSpaceTop;\nuniform vec3 uSpaceHorizon;\n#include <fog_pars_fragment>');
   // Measure elevation from the true (dipped) horizon at altitude.
   fragmentShader = replaceOnce(fragmentShader, 'vec3 direction = normalize( vWorldPosition - cameraPosition );',
     'vec3 viewDirection = normalize( vWorldPosition - cameraPosition );\n\t\t\tvec3 direction = normalize( vec3( viewDirection.x, viewDirection.y + uDip, viewDirection.z ) );');
   fragmentShader = replaceOnce(fragmentShader, 'gl_FragColor = vec4( texColor, 1.0 );', /* glsl */`
+			// Preetham's output is ~5x brighter than the scene's light units (sun 2.86 = 100 klux); bring it in line.
+			texColor *= uRadianceScale;
 			// Into space: dark overhead, a thin blue band lingering just above the horizon.
 			float spaceBand = exp( - max( direction.y, 0.0 ) * 26.0 );
 			vec3 spaceColour = mix( uSpaceTop, uSpaceHorizon, spaceBand );

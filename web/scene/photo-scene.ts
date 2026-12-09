@@ -3,16 +3,21 @@
  * so it is unit-tested in Node. The path tracer only understands MeshStandard/MeshPhysical
  * materials on plain Meshes, so this:
  * - copies each object with its current world transform (the originals stay untouched),
- * - expands InstancedMesh into one Mesh per instance (sharing the geometry; instance colours become
- *   a small palette of material copies), nearest instances first, within a triangle budget,
+ * - takes InstancedMesh instances nearest-first within a triangle budget (instance colours become a
+ *   small palette of material copies) and bakes the kept instances of each geometry and material into
+ *   one world-space mesh: thousands of separate meshes (grass blades, smoke puffs) make
+ *   three-gpu-pathtracer 0.0.28 hand some triangles another mesh's material,
  * - keeps standard materials, swaps materials carrying `userData.photo` (PhotoStandIn) for an
  *   emissive MeshStandardMaterial stand-in, and drops anything else (sky shaders, sprites, lines),
+ * - splits multi-material meshes into one mesh per geometry group: the tracer numbers materials by
+ *   mesh, so a material array would shift every later mesh onto another mesh's material,
  * - strips lights (the photo is lit by the HDRI and emissive stand-ins only, so a module's exhaust
  *   light is not counted twice), and
  * - never takes a mesh whose world bounding sphere is larger than `maxObjectRadiusM` (the 6,371 km
  *   Earth sphere would wreck float precision in the BVH).
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { PhotoStandIn } from './contracts.js';
 
 export interface PhotoSceneOptions {
@@ -39,8 +44,8 @@ export interface PhotoScene {
   readonly scene: THREE.Scene;
   readonly stats: PhotoSceneStats;
   /**
-   * Disposes only what the builder created (stand-in and palette materials); shared geometry stays with
-   * its module, and RGBA colour views (withRgbaColors) never reach the GPU.
+   * Disposes only what the builder created (stand-in and palette materials, baked instance geometry);
+   * shared geometry stays with its module, and RGBA colour views (withRgbaColors) never reach the GPU.
    */
   dispose(): void;
 }
@@ -88,6 +93,57 @@ export function withRgbaColors(geometry: THREE.BufferGeometry): THREE.BufferGeom
   return view;
 }
 
+/**
+ * One single-material piece per geometry group, sharing the source attributes (only the index is new).
+ * Non-indexed sources get a sequential index over the group's vertex range.
+ */
+export function splitByGroups(geometry: THREE.BufferGeometry): THREE.BufferGeometry[] {
+  const source = geometry.index;
+  const total = source ? source.count : geometry.attributes['position']?.count ?? 0;
+  return geometry.groups.map(group => {
+    const part = new THREE.BufferGeometry();
+    part.name = geometry.name;
+    for (const [name, attribute] of Object.entries(geometry.attributes)) part.setAttribute(name, attribute);
+    const end = Math.min(total, group.start + group.count);
+    const indices: number[] = [];
+    for (let i = group.start; i < end; i++) indices.push(source ? source.getX(i) : i);
+    part.setIndex(indices);
+    part.boundingSphere = geometry.boundingSphere?.clone() ?? null;
+    part.boundingBox = geometry.boundingBox?.clone() ?? null;
+    return part;
+  });
+}
+
+/** The attributes the path tracer reads; module-specific ones (wind, particle parameters) are left out. */
+const PHOTO_ATTRIBUTES = ['position', 'normal', 'uv', 'tangent', 'color'] as const;
+
+function plainCopy(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): THREE.BufferAttribute {
+  if (!(attribute as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute) return (attribute as THREE.BufferAttribute).clone();
+  const { count, itemSize } = attribute;
+  const array = new Float32Array(count * itemSize);
+  for (let i = 0; i < count; i++) for (let k = 0; k < itemSize; k++) array[i * itemSize + k] = attribute.getComponent(i, k);
+  return new THREE.BufferAttribute(array, itemSize, attribute.normalized);
+}
+
+/** One world-space geometry holding `source` once per matrix (positions, normals and tangents transformed). */
+export function bakeInstances(source: THREE.BufferGeometry, matrices: readonly THREE.Matrix4[]): THREE.BufferGeometry {
+  const parts = matrices.map(matrix => {
+    const part = new THREE.BufferGeometry();
+    for (const name of PHOTO_ATTRIBUTES) {
+      const attribute = source.getAttribute(name);
+      if (attribute) part.setAttribute(name, plainCopy(attribute));
+    }
+    if (source.index) part.setIndex(source.index.clone());
+    return part.applyMatrix4(matrix);
+  });
+  const merged = mergeGeometries(parts, false);
+  for (const part of parts) part.dispose();
+  if (!merged) throw new Error(`Could not bake instances of '${source.name}'`);
+  merged.name = source.name;
+  merged.computeBoundingSphere();
+  return merged;
+}
+
 function triangleCount(geometry: THREE.BufferGeometry) {
   const count = geometry.index ? geometry.index.count : geometry.attributes['position']?.count ?? 0;
   const range = geometry.drawRange;
@@ -98,6 +154,7 @@ export function buildPhotoScene(objects: readonly THREE.Object3D[], options: Pho
   const scene = new THREE.Scene();
   scene.name = 'photo-scene';
   const owned = new Set<THREE.Material>();
+  const ownedGeometry = new Set<THREE.BufferGeometry>();
   const standIns = new Map<THREE.Material, THREE.Material | null>();
   const stats: PhotoSceneStats = { meshes: 0, instancesExpanded: 0, instancesSkipped: 0, triangles: 0, skippedMaterials: 0, standIns: 0 };
   const maxRadius = options.maxObjectRadiusM ?? EARTH_SAFE_RADIUS_M;
@@ -126,19 +183,6 @@ export function buildPhotoScene(objects: readonly THREE.Object3D[], options: Pho
     standIns.set(material, result);
     return result;
   };
-  const convertAll = (material: THREE.Material | THREE.Material[]): THREE.Material | THREE.Material[] | null => {
-    if (!Array.isArray(material)) return convert(material);
-    let any = false;
-    const list = material.map(entry => {
-      const converted = convert(entry);
-      if (converted) { any = true; return converted; }
-      // Keep group indices valid with an invisible placeholder.
-      const hidden = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0, depthWrite: false });
-      owned.add(hidden);
-      return hidden;
-    });
-    return any ? list : null;
-  };
 
   const tooBig = (geometry: THREE.BufferGeometry, matrixWorld: THREE.Matrix4) => {
     if (!geometry.boundingSphere) geometry.computeBoundingSphere();
@@ -150,7 +194,7 @@ export function buildPhotoScene(objects: readonly THREE.Object3D[], options: Pho
     return _sphere.center.distanceTo(options.focus) - _sphere.radius > options.radiusM;
   };
 
-  interface Candidate { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; matrix: THREE.Matrix4; distance: number; triangles: number; name: string; castShadow: boolean; receiveShadow: boolean }
+  interface Candidate { geometry: THREE.BufferGeometry; material: THREE.Material; matrix: THREE.Matrix4; distance: number; triangles: number; name: string; index: number; castShadow: boolean; receiveShadow: boolean }
   const candidates: Candidate[] = [];
   /** Instance colours become material copies, quantised so a forest makes a handful of materials, not hundreds. */
   const tinted = new Map<string, THREE.Material>();
@@ -159,6 +203,24 @@ export function buildPhotoScene(objects: readonly THREE.Object3D[], options: Pho
     let view = views.get(geometry);
     if (!view) { view = withRgbaColors(geometry); views.set(geometry, view); }
     return view;
+  };
+  interface Part { geometry: THREE.BufferGeometry; material: THREE.Material }
+  const splits = new Map<THREE.BufferGeometry, THREE.BufferGeometry[]>();
+  /** The single-material pieces of a mesh the photo keeps (none if every material is dropped). */
+  const photoParts = (geometry: THREE.BufferGeometry, material: THREE.Material | THREE.Material[]): Part[] => {
+    if (!Array.isArray(material)) {
+      const converted = convert(material);
+      return converted ? [{ geometry: photoGeometry(geometry), material: converted }] : [];
+    }
+    let pieces = splits.get(geometry);
+    if (!pieces) { pieces = splitByGroups(geometry); splits.set(geometry, pieces); }
+    const parts: Part[] = [];
+    geometry.groups.forEach((group, i) => {
+      const entry = material[group.materialIndex ?? 0];
+      const converted = entry ? convert(entry) : null;
+      if (converted) parts.push({ geometry: photoGeometry(pieces[i]!), material: converted });
+    });
+    return parts;
   };
   const tint = (material: THREE.Material, color: THREE.Color): THREE.Material => {
     if (!isStandard(material)) return material;
@@ -180,33 +242,33 @@ export function buildPhotoScene(objects: readonly THREE.Object3D[], options: Pho
     if ((node as THREE.Light).isLight) return;
     const mesh = node as THREE.Mesh;
     if (mesh.isMesh && mesh.geometry && !(node as THREE.SkinnedMesh).isSkinnedMesh) {
-      const material = convertAll(mesh.material);
       const geometry = mesh.geometry;
-      if (material && geometry.attributes['position'] && !tooBig(geometry, mesh.matrixWorld)) {
-        const instanced = node as THREE.InstancedMesh;
-        if (instanced.isInstancedMesh) {
-          for (let i = 0; i < instanced.count; i++) {
-            instanced.getMatrixAt(i, _instanceMatrix);
-            const matrix = new THREE.Matrix4().multiplyMatrices(instanced.matrixWorld, _instanceMatrix);
-            // A zero-scale instance is how modules hide unused slots.
-            if (Math.abs(matrix.determinant()) < 1e-18) continue;
-            if (outOfRange(geometry, matrix)) { stats.instancesSkipped++; continue; }
-            let instanceMaterial = material;
-            if (instanced.instanceColor && !Array.isArray(material)) {
-              instanced.getColorAt(i, _color);
-              instanceMaterial = tint(material, _color.clone());
-            }
-            _position.setFromMatrixPosition(matrix);
-            candidates.push({ geometry: photoGeometry(geometry), material: instanceMaterial, matrix, distance: _position.distanceTo(options.focus), triangles: triangleCount(geometry), name: `${instanced.name}#${i}`, castShadow: instanced.castShadow, receiveShadow: instanced.receiveShadow });
+      const parts = geometry.attributes['position'] && !tooBig(geometry, mesh.matrixWorld) ? photoParts(geometry, mesh.material) : [];
+      const instanced = node as THREE.InstancedMesh;
+      if (parts.length > 0 && instanced.isInstancedMesh) {
+        for (let i = 0; i < instanced.count; i++) {
+          instanced.getMatrixAt(i, _instanceMatrix);
+          const matrix = new THREE.Matrix4().multiplyMatrices(instanced.matrixWorld, _instanceMatrix);
+          // A zero-scale instance is how modules hide unused slots.
+          if (Math.abs(matrix.determinant()) < 1e-18) continue;
+          if (outOfRange(geometry, matrix)) { stats.instancesSkipped++; continue; }
+          if (instanced.instanceColor) instanced.getColorAt(i, _color);
+          _position.setFromMatrixPosition(matrix);
+          const distance = _position.distanceTo(options.focus);
+          for (const part of parts) {
+            const material = instanced.instanceColor ? tint(part.material, _color) : part.material;
+            candidates.push({ geometry: part.geometry, material, matrix, distance, triangles: triangleCount(part.geometry), name: instanced.name, index: i, castShadow: instanced.castShadow, receiveShadow: instanced.receiveShadow });
           }
-        } else if (!outOfRange(geometry, mesh.matrixWorld)) {
-          // Plain meshes always go in (they are the rocket, pad and ground the photo is about).
-          const copy = new THREE.Mesh(photoGeometry(geometry), material);
+        }
+      } else if (parts.length > 0 && !outOfRange(geometry, mesh.matrixWorld)) {
+        // Plain meshes always go in (they are the rocket, pad and ground the photo is about).
+        for (const part of parts) {
+          const copy = new THREE.Mesh(part.geometry, part.material);
           copy.name = mesh.name; copy.matrixAutoUpdate = false;
           copy.matrix.copy(mesh.matrixWorld); copy.matrixWorld.copy(mesh.matrixWorld);
           copy.castShadow = mesh.castShadow; copy.receiveShadow = mesh.receiveShadow;
           scene.add(copy);
-          stats.meshes++; stats.triangles += triangleCount(geometry);
+          stats.meshes++; stats.triangles += triangleCount(part.geometry);
         }
       }
     }
@@ -221,14 +283,27 @@ export function buildPhotoScene(objects: readonly THREE.Object3D[], options: Pho
   }
 
   candidates.sort((a, b) => a.distance - b.distance);
+  // Batches keep nearest-first order (Map insertion order), one per geometry and (palette) material.
+  const batches = new Map<THREE.BufferGeometry, Map<THREE.Material, Candidate[]>>();
   for (const candidate of candidates) {
     if (stats.triangles + candidate.triangles > options.triangleBudget) { stats.instancesSkipped++; continue; }
-    const copy = new THREE.Mesh(candidate.geometry, candidate.material);
-    copy.name = candidate.name; copy.matrixAutoUpdate = false;
-    copy.matrix.copy(candidate.matrix); copy.matrixWorld.copy(candidate.matrix);
-    copy.castShadow = candidate.castShadow; copy.receiveShadow = candidate.receiveShadow;
-    scene.add(copy);
     stats.instancesExpanded++; stats.triangles += candidate.triangles;
+    let byMaterial = batches.get(candidate.geometry);
+    if (!byMaterial) { byMaterial = new Map(); batches.set(candidate.geometry, byMaterial); }
+    const batch = byMaterial.get(candidate.material);
+    if (batch) batch.push(candidate); else byMaterial.set(candidate.material, [candidate]);
+  }
+  for (const [source, byMaterial] of batches) {
+    for (const [material, members] of byMaterial) {
+      const first = members[0]!;
+      const geometry = bakeInstances(source, members.map(member => member.matrix));
+      ownedGeometry.add(geometry);
+      const copy = new THREE.Mesh(geometry, material);
+      copy.name = `${first.name}×${members.length}`; copy.matrixAutoUpdate = false;
+      copy.castShadow = first.castShadow; copy.receiveShadow = first.receiveShadow;
+      scene.add(copy);
+      stats.meshes++;
+    }
   }
   // Copies sit directly under the identity scene with matrixAutoUpdate off, so updateMatrixWorld()
   // (the path tracer calls it) reproduces exactly the world matrices captured above.
@@ -238,7 +313,8 @@ export function buildPhotoScene(objects: readonly THREE.Object3D[], options: Pho
     scene, stats,
     dispose() {
       for (const material of owned) material.dispose();
-      owned.clear(); views.clear(); scene.clear();
+      for (const geometry of ownedGeometry) geometry.dispose();
+      owned.clear(); ownedGeometry.clear(); views.clear(); scene.clear();
     },
   };
 }

@@ -104,6 +104,6 @@ export function createPropulsion(options: PropulsionOptions): PropulsionModule {
       smoke.dispose();
       root.removeFromParent();
     },
-    photoObjects: () => [flame.mesh, smoke.mesh],
+    photoObjects: () => [flame.mesh, smoke.photoProxy()],
   };
 }

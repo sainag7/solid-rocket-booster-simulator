@@ -89,7 +89,7 @@ export class SceneRuntime {
   private readonly camera = new THREE.PerspectiveCamera(38, 1, 0.05, 250000);
   private readonly orbit: OrbitControls;
   private readonly textures: TextureCache;
-  private readonly environment: EnvironmentModule;
+  private environment: EnvironmentModule;
   private readonly lights = new LightRig();
   private readonly snapshot: DepthSnapshot | null;
   private readonly pmrem: THREE.PMREMGenerator;
@@ -136,6 +136,8 @@ export class SceneRuntime {
   private readonly sceneLighting = createSceneLighting();
 
   constructor(private readonly options: RuntimeOptions) {
+    // Development-only handle for inspecting the live scene from the browser console.
+    if (import.meta.env.DEV) (window as Window & { __sceneRuntime?: SceneRuntime }).__sceneRuntime = this;
     const { container } = options;
     const created = createRenderer();
     this.renderer = created.renderer; this.depthMode = created.depthMode; this.floatColor = created.floatColor;
@@ -253,13 +255,25 @@ export class SceneRuntime {
     this.post = this.createPost();
     this.resize();
     if (this.budget.hdri !== this.hdriTier) this.loadHdri(this.budget.hdri);
-    // Modules read counts at build time; rebuild the rocket-side modules now. The environment workstream
-    // decides whether its own quality change needs a rebuild.
+    // Modules read their counts (trees, grass, clouds, particles) at build time, so rebuild them all.
+    this.rebuildEnvironment(quality);
     const configuration = this.configuration;
     if (configuration) { this.configuration = null; this.setRocket(configuration, this.cutaway); }
-    this.loadTextures(this.environment);
     if (!this.budget.photoMode && this.photo.phase !== 'off') { this.photo.setRequested(false); this.options.onPhotoExit?.(); }
     else this.photo.invalidate();
+  }
+
+  /** Swaps in an environment built for this tier; the fog object changes with it, so scene.fog is reassigned. */
+  private rebuildEnvironment(quality: Quality) {
+    const previous = this.environment;
+    previous.root.removeFromParent();
+    previous.dispose();
+    const environment = buildEnvironment({ groundY: this.frame.groundY, quality });
+    this.environment = environment;
+    this.scene.add(environment.root);
+    this.scene.fog = environment.fog;
+    if (this.pad) environment.world.add(this.pad.root);
+    this.loadTextures(environment);
   }
 
   setCameraMode(mode: CameraMode) {

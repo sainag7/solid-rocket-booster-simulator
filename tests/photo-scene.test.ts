@@ -54,11 +54,35 @@ test('expands instanced meshes nearest-first within the triangle budget, with pa
   [5, 1, 3, 2, 4].forEach((x, i) => { trees.setMatrixAt(i, matrix.makeTranslation(x * 10, 0, 0)); trees.setColorAt(i, new THREE.Color(i % 2 ? '#336633' : '#446644')); });
   trees.setMatrixAt(5, matrix.makeScale(0, 0, 0)); // hidden slot
   const photo = buildPhotoScene([trees], { ...options, triangleBudget: 36 });
-  const xs = photo.scene.children.map(child => Math.round(child.getWorldPosition(new THREE.Vector3()).x));
-  expect(xs).toEqual([10, 20, 30]);
-  expect(photo.stats).toMatchObject({ instancesExpanded: 3, instancesSkipped: 2, triangles: 36 });
-  const materials = new Set(photo.scene.children.map(child => (child as THREE.Mesh).material));
-  expect(materials.size).toBe(2);
+  // The three nearest instances (x = 10, 20, 30) are kept; each palette colour becomes one baked mesh.
+  expect(photo.stats).toMatchObject({ instancesExpanded: 3, instancesSkipped: 2, triangles: 36, meshes: 2 });
+  const meshes = photo.scene.children as THREE.Mesh[];
+  expect(meshes).toHaveLength(2);
+  expect(new Set(meshes.map(mesh => mesh.material)).size).toBe(2);
+  const spans = meshes.map(mesh => {
+    const box = new THREE.Box3().setFromObject(mesh);
+    return [Math.round(box.min.x), Math.round(box.max.x)];
+  });
+  // '#336633' instances sit at x = 10 and 20, the '#446644' one at x = 30 (boxes are 1 m wide).
+  // Boxes span x ± 0.5 m: [9.5, 20.5] and [29.5, 30.5], rounded.
+  expect(spans).toEqual([[10, 21], [30, 31]]);
+  const triangles = meshes.reduce((sum, mesh) => sum + mesh.geometry.index!.count / 3, 0);
+  expect(triangles).toBe(36);
+  photo.dispose();
+});
+
+test('bakes many instances into one mesh so the path tracer sees few materials', () => {
+  const blade = new THREE.PlaneGeometry(0.02, 0.3);
+  blade.setAttribute('aBend', new THREE.BufferAttribute(new Float32Array(blade.attributes['position']!.count), 1));
+  const grass = new THREE.InstancedMesh(blade, new THREE.MeshStandardMaterial({ color: '#557733', vertexColors: false }), 4000);
+  const matrix = new THREE.Matrix4();
+  for (let i = 0; i < grass.count; i++) grass.setMatrixAt(i, matrix.makeTranslation((i % 80) * 0.1 - 4, 0, Math.floor(i / 80) * 0.1 - 2.5));
+  const photo = buildPhotoScene([grass], options);
+  expect(photo.scene.children).toHaveLength(1);
+  const baked = (photo.scene.children[0] as THREE.Mesh).geometry;
+  expect(baked.getAttribute('position').count).toBe(4000 * blade.attributes['position']!.count);
+  expect(baked.getAttribute('aBend')).toBeUndefined();
+  expect(photo.stats).toMatchObject({ instancesExpanded: 4000, meshes: 1 });
   photo.dispose();
 });
 
@@ -95,5 +119,25 @@ test('vertex colours reach the path tracer as RGBA, sharing every other attribut
   // Geometry without RGB colours is used as is.
   const plain = new THREE.BoxGeometry();
   expect(withRgbaColors(plain)).toBe(plain);
+  photo.dispose();
+});
+
+test('splits multi-material meshes so every photo mesh has exactly one material', () => {
+  // A cylinder has three groups (side, top cap, bottom cap), like the pad's blast deflector.
+  const geometry = new THREE.CylinderGeometry(0.5, 0.5, 0.1, 16);
+  const [side, top, bottom] = ['#888888', '#aaaaaa', '#666666'].map(color => new THREE.MeshStandardMaterial({ color }));
+  const deflector = new THREE.Mesh(geometry, [side!, top!, bottom!]);
+  const instanced = new THREE.InstancedMesh(geometry, [side!, top!, bottom!], 2);
+  instanced.setMatrixAt(0, new THREE.Matrix4().makeTranslation(2, 0, 0));
+  instanced.setMatrixAt(1, new THREE.Matrix4().makeTranslation(4, 0, 0));
+  const photo = buildPhotoScene([deflector, instanced], options);
+  const meshes = photo.scene.children as THREE.Mesh[];
+  expect(meshes.every(mesh => !Array.isArray(mesh.material))).toBe(true);
+  expect(meshes).toHaveLength(6); // three pieces of the plain mesh, three baked batches of the instances
+  expect(meshes.slice(0, 3).map(mesh => mesh.material)).toEqual([side, top, bottom]);
+  // The pieces share the source vertices and together cover every triangle exactly once.
+  expect(meshes[0]!.geometry.getAttribute('position')).toBe(geometry.getAttribute('position'));
+  const pieceTriangles = meshes.slice(0, 3).reduce((sum, mesh) => sum + mesh.geometry.index!.count / 3, 0);
+  expect(pieceTriangles).toBe(geometry.index!.count / 3);
   photo.dispose();
 });
