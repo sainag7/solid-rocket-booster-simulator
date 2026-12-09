@@ -30,6 +30,13 @@ test('sky remains daylight for a C6 and changes only at actual high altitudes', 
   expect(sceneryAt(SPACE_REFERENCE_M)).toMatchObject({ skyDarkness: 1, starsOpacity: 1, label: 'Beyond the 100 km space reference' });
   expect(sceneryAt(35000).skyDarkness).toBeLessThan(sceneryAt(60000).skyDarkness);
 });
+test('the render loop can reuse one scenery object without stale values', () => {
+  const out = sceneryAt(0);
+  expect(sceneryAt(SPACE_REFERENCE_M, out)).toBe(out);
+  expect(out).toEqual(sceneryAt(SPACE_REFERENCE_M));
+  sceneryAt(800, out);
+  expect(out).toEqual(sceneryAt(800));
+});
 test('ground and clouds retain fixed world heights across flight and backward scrubbing', () => {
   const e = buildEnvironment({ groundY: -0.0126 });
   const camera = new THREE.PerspectiveCamera();

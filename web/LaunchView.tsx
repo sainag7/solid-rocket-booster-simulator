@@ -33,7 +33,8 @@ export function LaunchView({ configuration, view, pending, dark, playback }: {
   const [renderStatus, setRenderStatus] = useState<RuntimeStatus | null>(null);
   const budget = QUALITY_BUDGETS[quality];
   const photoBlocked = !budget.photoMode ? 'Ray-traced photos need High or Balanced quality.'
-    : renderStatus?.photoSupported === false ? 'Ray-traced photos need WebGL2 floating-point rendering, which this browser does not provide.' : null;
+    : renderStatus?.photoSupported === false ? 'Ray-traced photos need WebGL2 floating-point rendering, which this browser does not provide.'
+    : renderStatus?.photoLightingFailed ? 'The sky lighting for ray-traced photos did not download. Reload the page to try again.' : null;
   const togglePhoto = () => {
     if (photoBlocked) return;
     // A photo is a still of the current moment: pause first.

@@ -53,6 +53,15 @@ export class TextureCache {
     return entry;
   }
 
+  /** Drops and frees every loaded or loading file whose path matches; a later request loads it again. */
+  release(unused: (path: string) => boolean) {
+    for (const [id, entry] of this.entries) {
+      if (!unused(id.slice(0, id.lastIndexOf('|')))) continue;
+      this.entries.delete(id);
+      void entry.then(texture => texture?.dispose());
+    }
+  }
+
   dispose() {
     this.disposed = true;
     for (const entry of this.entries.values()) void entry.then(texture => texture?.dispose());

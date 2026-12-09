@@ -10,12 +10,13 @@ import { cameraFrame, skyDarknessAt } from '../scene-scale.js';
 import type { CameraFraming, CameraMode } from '../scene-scale.js';
 import { TextureCache } from './assets.browser.js';
 import { clipPlanes } from './camera.js';
-import type { ClipPlanes } from './camera.js';
+import type { ClipInput, ClipPlanes } from './camera.js';
 import type { DepthMode, Evaluate, FrameContext, PlaybackState, Quality, SceneModule, TextureRequest } from './contracts.js';
 import { disposeTree } from './dispose.js';
 import { createLaunchPad } from './launch-pad.js';
 import type { LaunchPadModule } from './launch-pad.js';
 import { createSceneLighting, extractSun, LightRig } from './lighting.js';
+import type { LightRigUpdate } from './lighting.js';
 import { PhotoController } from './photo-mode.browser.js';
 import type { PhotoPhase } from './photo-mode.browser.js';
 import { DepthSnapshot, PostPipeline } from './post.browser.js';
@@ -40,6 +41,8 @@ export interface RuntimeStatus {
   readonly photoPhase: PhotoPhase;
   /** False when this browser cannot render float targets in WebGL2, which the path tracer needs. */
   readonly photoSupported: boolean;
+  /** The sky HDRI failed to download, so the path tracer has no lighting. */
+  readonly photoLightingFailed: boolean;
   readonly depthMode: DepthMode;
 }
 export interface RuntimeOptions {
@@ -115,12 +118,16 @@ export class SceneRuntime {
   private startMs = performance.now();
   private lastMs = performance.now();
   private disposed = false;
+  /** The WebGL context was lost; nothing renders again until the page reloads. */
+  private contextLost = false;
   /** The container has had a real size (the camera aspect is meaningful). */
   private sized = false;
   private readonly cleanup: (() => void)[] = [];
   // Image-based lighting.
   private hdri: THREE.Texture | null = null;
   private hdriTier: QualityBudget['hdri'] | null = null;
+  /** No HDRI could be loaded at all: the path tracer has no light to work with. */
+  private hdriFailed = false;
   private envTarget: THREE.WebGLRenderTarget | null = null;
   private envScale = 1;
   // Texture-loading progress across every outstanding request.
@@ -134,6 +141,10 @@ export class SceneRuntime {
   private readonly shadowFocus = new THREE.Vector3();
   private readonly gridOrigin = new THREE.Vector3();
   private readonly sceneLighting = createSceneLighting();
+  private readonly clipInput: { -readonly [K in keyof ClipInput]: ClipInput[K] } = { heightAboveTerrainM: 0, cameraAltitudeM: 0, rocketDistanceM: 0, rocketRadiusM: 0 };
+  private readonly lightInput: { -readonly [K in keyof LightRigUpdate]: LightRigUpdate[K] } = {
+    focus: this.shadowFocus, radius: 1, shadows: true, shadowMapSize: 1024, gridOrigin: this.gridOrigin, skyDarkness: 0,
+  };
 
   constructor(private readonly options: RuntimeOptions) {
     // Development-only handle for inspecting the live scene from the browser console.
@@ -178,7 +189,7 @@ export class SceneRuntime {
       renderer: this.renderer, camera: this.camera,
       budget: () => this.budget,
       reducedMotion: () => this.frame.reducedMotion,
-      environment: () => this.hdri ? { texture: this.hdri, intensity: this.scene.environmentIntensity } : null,
+      environment: () => this.hdri ? { texture: this.hdri, intensity: this.scene.environmentIntensity } : this.hdriFailed ? 'failed' : null,
       photoObjects: () => this.modules().flatMap(module => [...(module.photoObjects?.() ?? [])]),
       focus: target => {
         target.copy(this.orbit.target);
@@ -197,11 +208,13 @@ export class SceneRuntime {
     const resize = new ResizeObserver(() => this.resize());
     resize.observe(container);
     this.cleanup.push(() => resize.disconnect());
-    const visibility = () => this.renderer.setAnimationLoop(document.hidden ? null : () => this.render());
+    const visibility = () => { if (!this.contextLost) this.renderer.setAnimationLoop(document.hidden ? null : () => this.render()); };
     document.addEventListener('visibilitychange', visibility);
     this.cleanup.push(() => document.removeEventListener('visibilitychange', visibility));
     const contextLost = (event: Event) => {
       event.preventDefault();
+      // The PMREM environment and other GPU-only state would come back empty, so stay stopped.
+      this.contextLost = true;
       this.renderer.setAnimationLoop(null);
       options.onError('The 3D graphics context was lost. Reload to restore it; telemetry and charts remain available.');
     };
@@ -212,9 +225,12 @@ export class SceneRuntime {
     visibility();
   }
 
-  /** Rebuilds the rocket, its launch equipment, and exhaust; the environment and textures are kept. */
-  setRocket(configuration: Configuration, cutaway: boolean) {
-    if (this.configuration === configuration && this.cutaway === cutaway) return;
+  /**
+   * Rebuilds the rocket, its launch equipment, and exhaust; the environment and textures are kept.
+   * `rebuild` forces it for an unchanged rocket (a quality change), which keeps the user's camera.
+   */
+  setRocket(configuration: Configuration, cutaway: boolean, rebuild = false) {
+    if (!rebuild && this.configuration === configuration && this.cutaway === cutaway) return;
     const reframe = !this.configuration || this.configuration.bodyLengthM !== configuration.bodyLengthM || this.configuration.noseLengthM !== configuration.noseLengthM || this.configuration.finSpanM !== configuration.finSpanM;
     this.configuration = configuration; this.cutaway = cutaway;
     this.disposeRocket();
@@ -257,10 +273,22 @@ export class SceneRuntime {
     if (this.budget.hdri !== this.hdriTier) this.loadHdri(this.budget.hdri);
     // Modules read their counts (trees, grass, clouds, particles) at build time, so rebuild them all.
     this.rebuildEnvironment(quality);
-    const configuration = this.configuration;
-    if (configuration) { this.configuration = null; this.setRocket(configuration, this.cutaway); }
+    if (this.configuration) this.setRocket(this.configuration, this.cutaway, true);
+    this.releaseUnusedTextures();
     if (!this.budget.photoMode && this.photo.phase !== 'off') { this.photo.setRequested(false); this.options.onPhotoExit?.(); }
     else this.photo.invalidate();
+  }
+
+  /**
+   * Frees cached textures that no live module or the current HDRI uses, so a drop from High
+   * (2k ground maps, 4k Earth) to a lower tier also lowers GPU memory.
+   */
+  private releaseUnusedTextures() {
+    const keep = new Set(this.modules().flatMap(module => module.textureRequests(this.frame.quality).map(request => request.path)));
+    keep.add(hdriPath(this.budget.hdri));
+    // The previous tier's HDRI stays until its replacement has loaded (loadHdri releases it then).
+    if (this.hdri) keep.add(this.hdri.name);
+    this.textures.release(path => !keep.has(path));
   }
 
   /** Swaps in an environment built for this tier; the fog object changes with it, so scene.fog is reassigned. */
@@ -286,7 +314,7 @@ export class SceneRuntime {
    * ends by itself (onPhotoExit) when playback resumes or the clock moves.
    */
   setPhotoMode(enabled: boolean) {
-    this.photo.setRequested(enabled && this.budget.photoMode && this.floatColor);
+    this.photo.setRequested(enabled && this.budget.photoMode && this.floatColor && !this.hdriFailed);
     this.emitStatus();
   }
 
@@ -343,10 +371,17 @@ export class SceneRuntime {
   /** Loads the HDRI tier, extracts its sun into the directional light and builds the PMREM from the rest. */
   private loadHdri(tier: QualityBudget['hdri']) {
     this.hdriTier = tier;
+    this.hdriFailed = false;
     const request: TextureRequest = { key: 'hdri', path: hdriPath(tier), colorSpace: 'linear', kind: 'hdr' };
     void this.track([request]).then(set => {
       const texture = set.get('hdri');
-      if (this.disposed || !texture || this.hdriTier !== tier) return;
+      if (this.disposed || this.hdriTier !== tier) return;
+      if (!texture) {
+        // The previous tier's HDRI, if any, stays in use. With none at all, the raster view keeps its
+        // fallback lights, but a photo would have nothing to trace with.
+        if (!this.hdri) { this.hdriFailed = true; this.emitStatus(); }
+        return;
+      }
       const image = texture.image as { data: Float32Array | Uint16Array; width: number; height: number };
       const { sun, clampedData } = extractSun({ width: image.width, height: image.height, data: image.data, halfFloat: texture.type === THREE.HalfFloatType, flipY: texture.flipY });
       const clamped = new THREE.DataTexture(clampedData, image.width, image.height, THREE.RGBAFormat, texture.type);
@@ -360,12 +395,15 @@ export class SceneRuntime {
       clamped.dispose();
       this.envTarget?.dispose();
       this.envTarget = target;
+      const previous = this.hdri;
       this.hdri = texture;
       this.envScale = sun.envScale;
       this.scene.environment = target.texture;
       this.lights.setSun(sun);
       this.lights.setEnvironmentReady(true);
       this.photo.invalidate();
+      // Any photo using the previous tier's HDRI has just been stopped, so it can go.
+      if (previous && previous !== texture) this.textures.release(path => path === previous.name);
     });
   }
 
@@ -394,10 +432,11 @@ export class SceneRuntime {
     const status: RuntimeStatus = {
       loading: this.loadTotal === 0 ? 1 : Math.min(0.999, this.loadDone / this.loadTotal),
       photoSamples: this.photo.samples, photoPhase: this.photo.phase,
-      photoSupported: this.floatColor, depthMode: this.depthMode,
+      photoSupported: this.floatColor, photoLightingFailed: this.hdriFailed, depthMode: this.depthMode,
     };
     const last = this.lastStatus;
-    if (last && last.loading === status.loading && last.photoSamples === status.photoSamples && last.photoPhase === status.photoPhase) return;
+    if (last && last.loading === status.loading && last.photoSamples === status.photoSamples && last.photoPhase === status.photoPhase
+      && last.photoLightingFailed === status.photoLightingFailed) return;
     this.lastStatus = status;
     this.options.onStatus?.(status);
   }
@@ -495,11 +534,11 @@ export class SceneRuntime {
     const padY = frame.groundY - altitude;
     this.rocketCenter.set(0, this.centerY, 0);
     const viewDistance = camera.position.distanceTo(orbit.target);
-    const planes = clipPlanes({
-      heightAboveTerrainM: camera.position.y - (this.environment.surfaceY(camera.position.x, camera.position.z) - altitude),
-      cameraAltitudeM: camera.position.y - padY,
-      rocketDistanceM: camera.position.distanceTo(this.rocketCenter), rocketRadiusM: this.rocketRadius,
-    }, this.planes);
+    const clip = this.clipInput;
+    clip.heightAboveTerrainM = camera.position.y - (this.environment.surfaceY(camera.position.x, camera.position.z) - altitude);
+    clip.cameraAltitudeM = camera.position.y - padY;
+    clip.rocketDistanceM = camera.position.distanceTo(this.rocketCenter); clip.rocketRadiusM = this.rocketRadius;
+    const planes = clipPlanes(clip, this.planes);
     if (Math.abs(camera.near - planes.near) > camera.near * 0.01 || Math.abs(camera.far - planes.far) > camera.far * 0.01) {
       camera.near = planes.near; camera.far = planes.far; camera.updateProjectionMatrix();
     }
@@ -512,7 +551,9 @@ export class SceneRuntime {
     this.shadowFocus.copy(orbit.target);
     const radius = closeup ? Math.max(this.extent * 0.8, viewDistance * 0.7) : Math.max(viewDistance * 0.75, this.extent * 1.5, 16);
     this.gridOrigin.set(0, -altitude, 0);
-    this.lights.update({ focus: this.shadowFocus, radius, shadows, shadowMapSize: this.budget.shadowMapSize, gridOrigin: this.gridOrigin, skyDarkness: darkness });
+    const light = this.lightInput;
+    light.radius = radius; light.shadows = shadows; light.shadowMapSize = this.budget.shadowMapSize; light.skyDarkness = darkness;
+    this.lights.update(light);
     this.renderer.shadowMap.autoUpdate = shadows;
     if (this.scene.environment) this.scene.environmentIntensity = this.envScale * (1 - 0.85 * darkness);
     frame.sunDirection.copy(this.lights.direction);

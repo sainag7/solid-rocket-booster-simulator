@@ -22,6 +22,15 @@ function loadPathTracer() {
  */
 export type PhotoPhase = 'off' | 'waiting' | 'preparing' | 'rendering' | 'complete';
 
+/**
+ * How far the camera may drift before a photo restarts: 3e-4 of the distance to the photo's focus and
+ * about 3e-4 rad of rotation, roughly a third of a pixel. OrbitControls damping keeps nudging the camera
+ * by ever smaller amounts long after a drag; restarting on each nudge hid the photo for seconds. The
+ * photo and its raster backdrop always share one camera, so the leftover drift never shows.
+ */
+const POSITION_TOLERANCE = 3e-4;
+const ROTATION_TOLERANCE = 1.125e-8; // 1 - cos(θ/2) for θ = 3e-4 rad
+
 /** Internals of three-gpu-pathtracer 0.0.28 that WebGLPathTracer.dispose() leaves allocated. */
 interface PathTracerInternals {
   _pathTracer: { material: THREE.ShaderMaterial };
@@ -39,8 +48,10 @@ class PhotoSession {
    * in the wrong place; this copy keeps a standard projection because it is never rasterised.
    */
   readonly camera = new THREE.PerspectiveCamera();
-  private readonly lastWorld = new THREE.Matrix4();
-  private readonly lastProjection = new THREE.Matrix4();
+  private readonly position = new THREE.Vector3();
+  private readonly quaternion = new THREE.Quaternion();
+  private readonly scale = new THREE.Vector3();
+  private synced = false;
   private photo: PhotoScene | null = null;
 
   constructor(module: PathTracerModule, private readonly renderer: THREE.WebGLRenderer, budget: QualityBudget, reducedMotion: boolean) {
@@ -71,10 +82,10 @@ class PhotoSession {
 
   get samples() { return this.tracer.samples; }
 
-  setScene(photo: PhotoScene, camera: THREE.PerspectiveCamera) {
+  setScene(photo: PhotoScene, camera: THREE.PerspectiveCamera, focusDistance: number) {
     this.photo?.dispose();
     this.photo = photo;
-    this.syncCamera(camera);
+    this.syncCamera(camera, focusDistance);
     // The material texture array is a WebGLArrayRenderTarget, which swaps in its own texture without
     // linking it back (texture.renderTarget stays unset), so dispose() could not reach the target that
     // owns the GL allocation. Note the owner when the tracer first renders into it.
@@ -91,15 +102,23 @@ class PhotoSession {
     finally { renderer.setRenderTarget = setRenderTarget; }
   }
 
-  /** Copies the main camera; returns true (and restarts accumulation) when the view changed. */
-  syncCamera(main: THREE.PerspectiveCamera) {
+  /**
+   * Copies the main camera; returns true (and restarts accumulation) when the view changed by more
+   * than the tolerances. `focusDistance` is the camera's distance to what the photo is focused on.
+   */
+  syncCamera(main: THREE.PerspectiveCamera, focusDistance: number) {
     const camera = this.camera;
-    main.matrixWorld.decompose(camera.position, camera.quaternion, camera.scale);
+    main.matrixWorld.decompose(this.position, this.quaternion, this.scale);
+    const tolerance = POSITION_TOLERANCE * focusDistance;
+    if (this.synced && camera.fov === main.fov && camera.aspect === main.aspect && camera.zoom === main.zoom
+      && camera.near === main.near && camera.far === main.far
+      && this.position.distanceToSquared(camera.position) <= tolerance * tolerance
+      && 1 - Math.abs(this.quaternion.dot(camera.quaternion)) <= ROTATION_TOLERANCE) return false;
+    this.synced = true;
+    camera.position.copy(this.position); camera.quaternion.copy(this.quaternion); camera.scale.copy(this.scale);
     camera.fov = main.fov; camera.aspect = main.aspect; camera.zoom = main.zoom;
     camera.near = main.near; camera.far = main.far;
     camera.updateProjectionMatrix(); camera.updateMatrixWorld();
-    if (camera.matrixWorld.equals(this.lastWorld) && camera.projectionMatrix.equals(this.lastProjection)) return false;
-    this.lastWorld.copy(camera.matrixWorld); this.lastProjection.copy(camera.projectionMatrix);
     if (this.photo) { this.tracer.pausePathTracing = false; this.tracer.updateCamera(); }
     return true;
   }
@@ -141,8 +160,11 @@ export interface PhotoHost {
   readonly camera: THREE.PerspectiveCamera;
   budget(): QualityBudget;
   reducedMotion(): boolean;
-  /** The original HDRI (sun intact; the tracer importance-samples it) and the raster's environment intensity. */
-  environment(): { readonly texture: THREE.Texture; readonly intensity: number } | null;
+  /**
+   * The original HDRI (sun intact; the tracer importance-samples it) and the raster's environment
+   * intensity; null while it loads, 'failed' when it could not be loaded.
+   */
+  environment(): { readonly texture: THREE.Texture; readonly intensity: number } | 'failed' | null;
   photoObjects(): THREE.Object3D[];
   /** Where the photo is focused and how far scenery is copied from there. */
   focus(target: THREE.Vector3): number;
@@ -199,7 +221,7 @@ export class PhotoController {
     if (this.phase === 'preparing') { this.maybeBuild(); return false; }
     const session = this.session;
     if (!session) return false;
-    if (session.syncCamera(this.host.camera)) {
+    if (session.syncCamera(this.host.camera, this.host.camera.position.distanceTo(this.focus))) {
       this.backdropDirty = true;
       if (this.phase === 'complete') this.setPhase('rendering');
     }
@@ -216,6 +238,8 @@ export class PhotoController {
   private maybeBuild() {
     if (this.building) return;
     const environment = this.host.environment();
+    // Without the HDRI there is nothing to light the photo; leave rather than wait forever.
+    if (environment === 'failed') { this.exit(); return; }
     if (!environment || !loadedModule) return;
     const module = loadedModule;
     this.building = true;
@@ -231,7 +255,7 @@ export class PhotoController {
         photo.scene.environmentIntensity = environment.intensity;
         photo.scene.background = null;
         this.session ??= new PhotoSession(module, this.host.renderer, budget, this.host.reducedMotion());
-        this.session.setScene(photo, this.host.camera);
+        this.session.setScene(photo, this.host.camera, this.host.camera.position.distanceTo(this.focus));
         this.backdropDirty = true; this.reportedSamples = -1;
         this.setPhase('rendering');
       } catch (error) {

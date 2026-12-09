@@ -14,6 +14,7 @@ import { environmentTextureRequests, TEXTURE_KEYS } from './scene/environment/te
 import { buildTrees, TREE_VARIANTS } from './scene/environment/trees.js';
 import { QUALITY_BUDGETS } from './scene/quality.js';
 import { sceneryAt } from './scene-scale.js';
+import type { Scenery } from './scene-scale.js';
 
 export { terrainHeight };
 
@@ -85,6 +86,7 @@ export function buildEnvironment(options: EnvironmentOptions): EnvironmentModule
   root.add(world, sky, stars);
 
   let heldWindTime = 0;
+  const scenery: Scenery = { skyDarkness: 0, starsOpacity: 0, atmosphereOpacity: 0, label: '' };
   const applyPbr = (material: THREE.MeshStandardMaterial, textures: TextureSet, prefix: string, packed: boolean, textured: string) => {
     const color = textures.get(`${prefix}-color`), normal = textures.get(`${prefix}-normal`);
     const surfaceMap = textures.get(packed ? `${prefix}-arm` : `${prefix}-roughness`);
@@ -120,7 +122,7 @@ export function buildEnvironment(options: EnvironmentOptions): EnvironmentModule
     },
     update(frame: FrameContext) {
       const { altitudeM, camera } = frame;
-      const visual = sceneryAt(altitudeM);
+      const visual = sceneryAt(altitudeM, scenery);
       world.position.y = -altitudeM;
       // The sky dome and star field follow the camera; scale them to sit inside the far plane.
       sky.position.copy(camera.position); stars.position.copy(camera.position);

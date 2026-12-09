@@ -13,16 +13,17 @@ const smooth = (a: number, b: number, value: number) => {
 export function skyDarknessAt(altitudeM: number) {
   return smooth(12000, 85000, Math.max(0, Number.isFinite(altitudeM) ? altitudeM : 0));
 }
-export function sceneryAt(altitudeM: number) {
+export interface Scenery { skyDarkness: number; starsOpacity: number; atmosphereOpacity: number; label: string }
+/** Altitude-driven sky, stars and atmosphere; pass `out` to reuse an object in a render loop. */
+export function sceneryAt(altitudeM: number, out: Scenery = { skyDarkness: 0, starsOpacity: 0, atmosphereOpacity: 0, label: '' }): Scenery {
   const altitude = Math.max(0, Number.isFinite(altitudeM) ? altitudeM : 0);
-  return {
-    skyDarkness: skyDarknessAt(altitude),
-    starsOpacity: smooth(35000, SPACE_REFERENCE_M, altitude),
-    atmosphereOpacity: smooth(15000, 65000, altitude),
-    label: altitude < 8 ? 'Launch field' : altitude < 100 ? 'Above the treetops' : altitude < 750 ? 'Below the clouds' :
+  out.skyDarkness = skyDarknessAt(altitude);
+  out.starsOpacity = smooth(35000, SPACE_REFERENCE_M, altitude);
+  out.atmosphereOpacity = smooth(15000, 65000, altitude);
+  out.label = altitude < 8 ? 'Launch field' : altitude < 100 ? 'Above the treetops' : altitude < 750 ? 'Below the clouds' :
       altitude < 930 ? 'Through lower clouds' : altitude < 3000 ? 'Above lower clouds' : altitude < 3350 ? 'Through higher clouds' :
-      altitude < 12000 ? 'Above the cloud layers' : altitude < SPACE_REFERENCE_M ? 'Upper atmosphere' : 'Beyond the 100 km space reference',
-  };
+      altitude < 12000 ? 'Above the cloud layers' : altitude < SPACE_REFERENCE_M ? 'Upper atmosphere' : 'Beyond the 100 km space reference';
+  return out;
 }
 export interface CameraFraming { targetY: number; distance: number }
 /** Orbit target height and camera distance; pass `out` to reuse an object in a render loop. */
