@@ -130,12 +130,16 @@ interpolation of the previous series.
 
 ## 3D launch playback
 
-The launch viewport shows a dimension-driven Three.js rocket with body, nose,
-fins, motor casing, nozzle, launch pad, and rail. Drag to orbit, scroll/pinch to
-zoom, use **Reset camera**, or enable **Motor cutaway** to inspect the casing.
-Body/nose length, nose shape, and fin dimensions/count are editable. Fit problems
-are reported without silently changing the geometry. Geometry does not infer Cd,
-dry mass, stability, or a real kit specification.
+The launch viewport is a physically based Three.js scene at true metre scale. The
+rocket is still built from the editor's dimensions, with real-looking materials by
+impulse class: a gloss-painted model rocket with balsa fins and a kraft motor tube
+for A–D, a phenolic body with plywood fins for E–G, and fibreglass with G10 fins for
+H–O, each on matching launch equipment (rod pad, 1010 rail, or 1515 rail) and with
+printed designation decals. Drag to orbit, scroll/pinch to zoom, use **Reset camera**,
+or enable **Motor cutaway** to inspect the casing. Body/nose length, nose shape, and
+fin dimensions/count are editable. Fit problems are reported without silently
+changing the geometry. Geometry does not infer Cd, dry mass, stability, or a real
+kit specification.
 
 **Launch** starts at 1× real time by default. Pause/resume, replay, the 0.25×/1×/4×
 speed selector, the timeline, and the burnout jump share a single playback clock.
@@ -146,19 +150,45 @@ too small to see. **Rocket close-up** restores the inspection view. Both views
 retain actual metre dimensions; the altitude tape and large height readout report
 the same simulation altitude as the charts.
 
-The field includes textured grass, a dirt clearing, gravel, a road, trees, a
-building, a 30 m water tower, and a 1.8 m observer. A reference tree is 8 m tall.
-Cloud layers are fixed at 750–930 m and 3,000–3,350 m; they are illustrative scenery,
-not weather inputs. A C6 flight remains below them. The sky gradually darkens at
-high altitude, stars fade in above 35 km, and a curved illustrative Earth remains
-beneath the vehicle. The 100 km space reference follows
+The exhaust is a ray-marched flame whose length follows the nozzle exit diameter and
+instantaneous thrust, coloured by propellant: orange black powder for Estes motors,
+white for AeroTech White Lightning, blue-violet for Blue Thunder, and a generic
+composite look otherwise. The smoke trail and ignition cloud are computed from the
+flight itself, so seeking backwards reproduces them exactly; smoke is still
+decorative, and the flame lights the pad while it burns.
+
+The field is a launch meadow with PBR grass, a dirt clearing and track, an asphalt
+road, and EZ-Tree forests (pine, oak, ash, and aspen). A reference oak is 8 m tall.
+Lighting comes from a Poly Haven sky HDRI with a sun shadow; the visible sky is a
+physical sky that darkens into space with altitude. Lit cumulus layers are fixed at
+750–930 m and 3,000–3,350 m; they are illustrative scenery, not weather inputs, and a
+C6 flight remains below them. Stars fade in above 35 km, and NASA's Blue Marble Earth
+with an atmospheric limb appears beneath the vehicle at altitude. The 100 km space
+reference follows
 [NASA JPL's explanation](https://www.jpl.nasa.gov/edu/resources/lesson-plan/how-far-away-is-space/).
 Scenery never rescales cloud heights or the space threshold to a flight's apogee.
-These visual transitions do not change the existing atmospheric or flight model. The exhaust follows instantaneous
-thrust and stops emitting at burnout; smoke is decorative. No animation starts
-until requested. Hiding the tab pauses playback. Reduced-motion preference removes
-smoke and exhaust flicker. A lost/unavailable WebGL context leaves the timeline,
-telemetry, and charts usable.
+These visual transitions do not change the existing atmospheric or flight model.
+
+**Quality** (High, Balanced, Low) sets resolution, shadows, post-processing, tree,
+grass, cloud and smoke counts, and texture size. Phones and small screens start on
+Low; the choice lasts for the visit only. High downloads about 21 MB of scenery
+textures and Low about 7 MB, loaded after the page is interactive.
+
+**Ray-traced photo** (High and Balanced) pauses the flight and renders the current
+moment with a path tracer ([three-gpu-pathtracer](https://github.com/gkjohnson/three-gpu-pathtracer)),
+refining until the sample target is reached. The photo covers the rocket, pad,
+exhaust, and nearby ground and trees; the far landscape and sky come from the live
+view. Moving the timeline or launching returns to live 3D; orbiting or zooming restarts
+the photo from the new viewpoint. It needs WebGL2 floating-point rendering.
+
+No animation starts until requested. Hiding the tab pauses playback. The
+reduced-motion preference stills the flame flicker, grass and tree sway, and photo
+fades. A lost/unavailable WebGL context leaves the timeline, telemetry, and charts
+usable.
+
+Every texture, sky, and tree source is free to use (CC0, public domain, or MIT) and
+credited in [asset-sources.md](asset-sources.md); a test keeps that list and the
+shipped files in step.
 
 The worker returns a dedicated motion stream at approximately 100 Hz, retaining
 all thrust knots, exact events, and its final sample. Motion is interpolated from
@@ -390,5 +420,5 @@ It tolerates one explicit `(0, 0)` origin and more than 32 samples, preserves
 comments and the raw header, and accepts multiple records. It does not fabricate
 a missing terminal zero or silently sort, clamp, or repair invalid thrust data.
 
-The flight lab now includes sourced presets, 3D playback, flight warnings, and
-previous-run comparison. File import UI, exports, and stability remain deferred.
+The flight lab now includes sourced presets, photoreal 3D playback with a ray-traced
+photo mode, flight warnings, and previous-run comparison. File import UI, exports, and stability remain deferred.
