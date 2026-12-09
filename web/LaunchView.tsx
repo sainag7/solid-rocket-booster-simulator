@@ -8,9 +8,10 @@ import { geometryIssues } from './geometry.js';
 import { altitudeLabel, sceneryAt } from './scene-scale.js';
 import type { CameraMode } from './scene-scale.js';
 import { motorPresets } from './motor-presets.js';
-import { defaultQuality } from './scene/quality.js';
+import { defaultQuality, isQuality, QUALITIES, QUALITY_BUDGETS } from './scene/quality.js';
 import { deviceHints } from './scene/device.browser.js';
 import type { Quality } from './scene/contracts.js';
+import type { RuntimeStatus } from './scene/runtime.browser.js';
 const RocketScene = lazy(() => import('./RocketScene.js'));
 const number = (n: number, digits = 2) => n.toLocaleString('en-US', { maximumFractionDigits: digits });
 
@@ -27,7 +28,28 @@ export function LaunchView({ configuration, view, pending, dark, playback }: {
   const [cutaway, setCutaway] = useState(false);
   const [resetCamera, setResetCamera] = useState(0);
   // In-memory only (no persistence): phones start on Low, desktops on High.
-  const [quality] = useState<Quality>(() => defaultQuality(deviceHints()));
+  const [quality, setQuality] = useState<Quality>(() => defaultQuality(deviceHints()));
+  const [photoMode, setPhotoMode] = useState(false);
+  const [renderStatus, setRenderStatus] = useState<RuntimeStatus | null>(null);
+  const budget = QUALITY_BUDGETS[quality];
+  const photoBlocked = !budget.photoMode ? 'Ray-traced photos need High or Balanced quality.'
+    : renderStatus?.photoSupported === false ? 'Ray-traced photos need WebGL2 floating-point rendering, which this browser does not provide.' : null;
+  const togglePhoto = () => {
+    if (photoBlocked) return;
+    // A photo is a still of the current moment: pause first.
+    if (!photoMode && playback.playing) playback.toggle();
+    setPhotoMode(on => !on);
+  };
+  const changeQuality = (value: string) => {
+    if (!isQuality(value)) return;
+    setQuality(value);
+    if (!QUALITY_BUDGETS[value].photoMode) setPhotoMode(false);
+  };
+  const photoPhase = photoMode ? renderStatus?.photoPhase ?? 'waiting' : 'off';
+  const photoLabel = photoPhase === 'waiting' || photoPhase === 'preparing' ? 'Preparing ray-traced photo…'
+    : photoPhase === 'rendering' ? 'Ray tracing' : photoPhase === 'complete' ? 'Ray-traced photo finished' : null;
+  const photoSamples = photoMode ? renderStatus?.photoSamples ?? null : null;
+  const loading = renderStatus && renderStatus.loading < 1 ? Math.round(renderStatus.loading * 100) : null;
   const preset = motorPresets[configuration.impulseClass];
   const state = playback.state;
   const duration = view?.motor.curve.burnTimeS ?? 0;
@@ -41,9 +63,20 @@ export function LaunchView({ configuration, view, pending, dark, playback }: {
   return <section className="launch-panel" aria-labelledby="launch-title">
     <div className="launch-heading"><div><span className="eyebrow">FLIGHT SIMULATOR</span><h2 id="launch-title">{pending ? 'Preparing your flight.' : playback.timeS === 0 ? 'Ready for liftoff.' : playback.timeS >= end ? 'Flight complete.' : playback.playing ? 'Flight in progress.' : 'Flight paused.'}</h2></div><div className="launch-motor"><strong>{configuration.source === 'synthesized' ? `Custom class ${configuration.impulseClass}` : preset.name}</strong><span>{configuration.modified ? 'Modified configuration' : 'Sourced motor · example airframe'}</span></div></div>
     <div className={`launch-viewport${dark ? ' night' : ''}${scenery.skyDarkness > 0.5 ? ' space-view' : ''}`}>
-      <SceneBoundary><Suspense fallback={<div className="scene-fallback">Loading 3D rocket…</div>}><RocketScene configuration={configuration} playback={playback} cutaway={cutaway} resetCamera={resetCamera} pending={pending} cameraMode={cameraMode} quality={quality} photoMode={false} /></Suspense></SceneBoundary>
+      <SceneBoundary><Suspense fallback={<div className="scene-fallback">Loading 3D rocket…</div>}><RocketScene configuration={configuration} playback={playback} cutaway={cutaway} resetCamera={resetCamera} pending={pending} cameraMode={cameraMode} quality={quality} photoMode={photoMode} onStatus={setRenderStatus} onPhotoExit={() => setPhotoMode(false)} /></Suspense></SceneBoundary>
       <div className="scene-status"><span className={`phase-pill${playback.playing ? ' active' : ''}`} role="status">{phase}</span><strong className="scene-height">{altitudeLabel(altitude)}<small>above launch pad</small></strong><span className="scene-clock">T+ {number(playback.timeS, 2)} s · {scenery.label}</span></div>
-      <div className="scene-toolbar"><div className="camera-modes" role="group" aria-label="Camera view"><button aria-pressed={cameraMode === 'landscape'} onClick={() => setCameraMode('landscape')}>Landscape</button><button aria-pressed={cameraMode === 'closeup'} onClick={() => setCameraMode('closeup')}>Rocket close-up</button></div><div className="scene-options"><button onClick={() => setCutaway(value => !value)} aria-pressed={cutaway}>Motor cutaway</button><button onClick={() => setResetCamera(value => value + 1)}>Reset camera</button></div></div>
+      <div className="scene-toolbar"><div className="camera-modes" role="group" aria-label="Camera view"><button aria-pressed={cameraMode === 'landscape'} onClick={() => setCameraMode('landscape')}>Landscape</button><button aria-pressed={cameraMode === 'closeup'} onClick={() => setCameraMode('closeup')}>Rocket close-up</button></div><div className="scene-options"><button onClick={() => setCutaway(value => !value)} aria-pressed={cutaway}>Motor cutaway</button><button onClick={() => setResetCamera(value => value + 1)}>Reset camera</button></div>
+        <div className="scene-render">
+          <label className="scene-quality"><span>Quality</span><select value={quality} onChange={event => changeQuality(event.target.value)}>{QUALITIES.map(q => <option key={q} value={q}>{QUALITY_BUDGETS[q].label}</option>)}</select></label>
+          <button className="photo-toggle" aria-pressed={photoMode} aria-disabled={photoBlocked !== null} aria-describedby="photo-hint" onClick={togglePhoto}
+            title={photoBlocked ?? undefined}>Ray-traced photo</button>
+          <span id="photo-hint" className="sr-only">{photoBlocked ?? 'Pauses the flight and renders the current moment with a path tracer. Moving the timeline or launching returns to live 3D.'}</span>
+        </div>
+        {(loading !== null || photoLabel) && <div className="scene-render-status">
+          {loading !== null && <span>Loading textures {loading}%</span>}
+          {photoLabel && <span><span aria-live="polite">{photoLabel}</span>{photoSamples !== null && photoSamples > 0 && <> · {photoSamples} samples</>}</span>}
+        </div>}
+      </div>
       <div className="altitude-tape" aria-hidden="true"><span>{number(maxAltitude, 0)} m</span><div className="altitude-track">{[0.25, 0.5, 0.75].map(fraction => <span className="altitude-tick" key={fraction} style={{ bottom: `${fraction * 100}%` }}>{altitudeLabel(maxAltitude * fraction)}</span>)}<i style={{ bottom: `${Math.max(0, Math.min(100, (state?.altitudeM ?? 0) / maxAltitude * 100))}%` }} /></div><span>0 m</span></div>
       <div className="scene-dimensions"><strong>{cameraMode === 'landscape' ? 'Landscape · true distance scale' : 'Following rocket'}</strong><span>{cameraMode === 'landscape' ? 'Orange line leads back to the launch pad' : 'Switch to Landscape to see the ground below'}</span>{cameraMode === 'closeup' && <><strong>{number(configuration.bodyLengthM + configuration.noseLengthM, 2)} m rocket</strong><span>Motor Ø {number(configuration.motorDiameterM * 1000, 1)} × {number(configuration.motorLengthM * 1000, 1)} mm</span></>}<span>Reference tree 8 m</span></div>
     </div>
