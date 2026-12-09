@@ -2,19 +2,7 @@ import { expect, test } from 'vitest';
 import * as THREE from 'three';
 import { buildEnvironment } from '../web/launch-environment.js';
 import { cameraFrame, CLOUD_LAYERS, sceneryAt, SPACE_REFERENCE_M } from '../web/scene-scale.js';
-
-function disposeEnvironment(environment: ReturnType<typeof buildEnvironment>) {
-  const geometry = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>(), textures = new Set<THREE.Texture>();
-  for (const root of [environment.world, environment.sky, environment.stars]) root.traverse(node => {
-    if (node instanceof THREE.Mesh || node instanceof THREE.Points) {
-      geometry.add(node.geometry);
-      for (const material of Array.isArray(node.material) ? node.material : [node.material]) materials.add(material);
-      if (node instanceof THREE.InstancedMesh) node.dispose();
-    }
-  });
-  materials.forEach(material => { for (const value of Object.values(material)) if (value instanceof THREE.Texture) textures.add(value); material.dispose(); });
-  geometry.forEach(value => value.dispose()); textures.forEach(value => value.dispose());
-}
+import { makeFrame } from './scene-helpers.js';
 
 test.each([0, 8, 194.381, 750, 3000, 20000, 100000, 1000000000])('landscape camera retains pad and rocket at %s m on desktop and mobile', altitude => {
   for (const aspect of [0.55, 1, 1.8]) {
@@ -42,11 +30,18 @@ test('sky remains daylight for a C6 and changes only at actual high altitudes', 
   expect(sceneryAt(SPACE_REFERENCE_M)).toMatchObject({ skyDarkness: 1, starsOpacity: 1, label: 'Beyond the 100 km space reference' });
   expect(sceneryAt(35000).skyDarkness).toBeLessThan(sceneryAt(60000).skyDarkness);
 });
+test('the render loop can reuse one scenery object without stale values', () => {
+  const out = sceneryAt(0);
+  expect(sceneryAt(SPACE_REFERENCE_M, out)).toBe(out);
+  expect(out).toEqual(sceneryAt(SPACE_REFERENCE_M));
+  sceneryAt(800, out);
+  expect(out).toEqual(sceneryAt(800));
+});
 test('ground and clouds retain fixed world heights across flight and backward scrubbing', () => {
-  const e = buildEnvironment(-0.0126);
+  const e = buildEnvironment({ groundY: -0.0126 });
   const camera = new THREE.PerspectiveCamera();
   for (const altitude of [0, 50, 2000, 100000, 194, 0]) {
-    e.update(altitude, camera); e.world.updateMatrixWorld(true);
+    e.update(makeFrame({ altitudeM: altitude, camera })); e.root.updateMatrixWorld(true);
     expect(e.world.visible).toBe(true);
     expect(e.world.position.y).toBe(-altitude);
     for (const layer of CLOUD_LAYERS) {
@@ -58,9 +53,16 @@ test('ground and clouds retain fixed world heights across flight and backward sc
     }
     expect(e.stars.visible).toBe(sceneryAt(altitude).starsOpacity > 0);
   }
-  const person = e.world.getObjectByName('1.8-metre-observer')!;
-  expect(new THREE.Box3().setFromObject(person).getSize(new THREE.Vector3()).y).toBeCloseTo(1.8, 5);
+  expect(e.root.getObjectByName('1.8-metre-observer')).toBeUndefined();
   expect(e.world.getObjectByName('grassland')).toBeDefined();
   expect(e.world.getObjectByName('earth-curvature')).toBeDefined();
-  disposeEnvironment(e);
+  e.dispose();
+});
+test('moving the pad surface for a new motor keeps clouds at their fixed heights', () => {
+  const e = buildEnvironment({ groundY: -0.0126 });
+  e.setGroundY(-0.2);
+  e.update(makeFrame({ altitudeM: 0 })); e.root.updateMatrixWorld(true);
+  expect(e.surfaceY(0, 0)).toBeCloseTo(-0.2, 6);
+  for (const layer of CLOUD_LAYERS) expect(e.world.getObjectByName(`cloud-base-${layer.baseM}m`)!.getWorldPosition(new THREE.Vector3()).y).toBe(layer.baseM);
+  e.dispose();
 });
